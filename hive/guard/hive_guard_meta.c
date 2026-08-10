@@ -1,5 +1,6 @@
 #include <endian.h>
 #include <errno.h>
+#include <openssl/evp.h>
 #include <openssl/sha.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,12 +23,14 @@ static bool hifs_meta_decode_hex(const char *hex,
                                  uint32_t hex_len,
                                  char *out_bytes,
                                  uint32_t *out_len);
-static void hifs_meta_sha256_begin_tagged(SHA256_CTX *ctx, const char *tag);
-static void hifs_meta_sha256_finish(SHA256_CTX *ctx, hifs_object_id_t *out);
-static void hifs_meta_sha256_finish_bytes(SHA256_CTX *ctx, uint8_t *out_bytes);
-static void hifs_meta_sha256_update_id(SHA256_CTX *ctx, const hifs_object_id_t *id);
-static void hifs_meta_sha256_update_u64(SHA256_CTX *ctx, uint64_t value);
-static void hifs_meta_sha256_update_u32(SHA256_CTX *ctx, uint32_t value);
+static EVP_MD_CTX *hifs_meta_sha256_new(void);
+static bool hifs_meta_sha256_update(EVP_MD_CTX *ctx, const void *buf, size_t len);
+static bool hifs_meta_sha256_begin_tagged(EVP_MD_CTX **ctx, const char *tag);
+static bool hifs_meta_sha256_finish(EVP_MD_CTX **ctx, hifs_object_id_t *out);
+static bool hifs_meta_sha256_finish_bytes(EVP_MD_CTX **ctx, uint8_t *out_bytes);
+static bool hifs_meta_sha256_update_id(EVP_MD_CTX *ctx, const hifs_object_id_t *id);
+static bool hifs_meta_sha256_update_u64(EVP_MD_CTX *ctx, uint64_t value);
+static bool hifs_meta_sha256_update_u32(EVP_MD_CTX *ctx, uint32_t value);
 
 static void hifs_meta_make_volume_identity(uint64_t volume_id,
                                            uint64_t sb_epoch,
@@ -37,16 +40,21 @@ static void hifs_meta_make_volume_identity(uint64_t volume_id,
                                            hifs_object_id_t *root_id_out,
                                            hifs_object_id_t *volume_id_out)
 {
-    SHA256_CTX ctx;
+    EVP_MD_CTX *ctx = NULL;
     hifs_object_id_t digest;
 
-    hifs_meta_sha256_begin_tagged(&ctx, "VOLROOT");
-    hifs_meta_sha256_update_u64(&ctx, volume_id);
-    hifs_meta_sha256_update_u64(&ctx, sb_epoch);
-    hifs_meta_sha256_update_id(&ctx, root_inode_id);
-    hifs_meta_sha256_update_id(&ctx, root_dir_node_id);
-    hifs_meta_sha256_update_id(&ctx, policy_hash);
-    hifs_meta_sha256_finish(&ctx, &digest);
+    if (!hifs_meta_sha256_begin_tagged(&ctx, "VOLROOT") ||
+        !hifs_meta_sha256_update_u64(ctx, volume_id) ||
+        !hifs_meta_sha256_update_u64(ctx, sb_epoch) ||
+        !hifs_meta_sha256_update_id(ctx, root_inode_id) ||
+        !hifs_meta_sha256_update_id(ctx, root_dir_node_id) ||
+        !hifs_meta_sha256_update_id(ctx, policy_hash) ||
+        !hifs_meta_sha256_finish(&ctx, &digest)) {
+        if (ctx) {
+            EVP_MD_CTX_free(ctx);
+        }
+        memset(&digest, 0, sizeof(digest));
+    }
 
     if (root_id_out) {
         *root_id_out = digest;
@@ -72,7 +80,7 @@ static int hifs_meta_log_deltas_to_mcl(const struct hifs_meta_map_builder *bld,
         memset(&rec, 0, sizeof(rec));
         rec.txn_id = txn_base + (uint64_t)i;
         rec.volume_id = bld->volume_id;
-        rec.inode_key = bld->inode_key;
+        rec.inode_id = bld->inode_key;
         rec.block_no = delta->block_no;
         rec.generation = delta->generation;
         memcpy(rec.content_hash, delta->content_hash, HIFS_BLOCK_HASH_SIZE);
@@ -100,16 +108,16 @@ static uint64_t hifs_meta_now_ns(void)
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
 }
 
-static void hifs_meta_sha256_update_u64(SHA256_CTX *ctx, uint64_t value)
+static bool hifs_meta_sha256_update_u64(EVP_MD_CTX *ctx, uint64_t value)
 {
     const uint64_t le = htole64(value);
-    SHA256_Update(ctx, &le, sizeof(le));
+    return hifs_meta_sha256_update(ctx, &le, sizeof(le));
 }
 
-static void hifs_meta_sha256_update_u32(SHA256_CTX *ctx, uint32_t value)
+static bool hifs_meta_sha256_update_u32(EVP_MD_CTX *ctx, uint32_t value)
 {
     const uint32_t le = htole32(value);
-    SHA256_Update(ctx, &le, sizeof(le));
+    return hifs_meta_sha256_update(ctx, &le, sizeof(le));
 }
 
 static int hifs_meta_ctx_reserve(struct hifs_meta_ctx *ctx, size_t needed)
@@ -225,25 +233,37 @@ static void hifs_meta_builder_sort_and_dedup(struct hifs_meta_map_builder *bld)
 static void hifs_meta_builder_compute_id(const struct hifs_meta_map_builder *bld,
                                          hifs_object_id_t *out)
 {
-    SHA256_CTX ctx;
+    EVP_MD_CTX *ctx = NULL;
 
-    hifs_meta_sha256_begin_tagged(&ctx, "MAPROOT");
-    hifs_meta_sha256_update_u64(&ctx, bld->volume_id);
-    hifs_meta_sha256_update_u64(&ctx, bld->inode_key);
-    hifs_meta_sha256_update_u32(&ctx, bld->map_level);
-    hifs_meta_sha256_update_u64(&ctx, bld->map_epoch);
-    hifs_meta_sha256_update_u64(&ctx, bld->delta_count);
+    if (!hifs_meta_sha256_begin_tagged(&ctx, "MAPROOT") ||
+        !hifs_meta_sha256_update_u64(ctx, bld->volume_id) ||
+        !hifs_meta_sha256_update_u64(ctx, bld->inode_key) ||
+        !hifs_meta_sha256_update_u32(ctx, bld->map_level) ||
+        !hifs_meta_sha256_update_u64(ctx, bld->map_epoch) ||
+        !hifs_meta_sha256_update_u64(ctx, bld->delta_count)) {
+        goto fail;
+    }
 
     for (size_t i = 0; i < bld->delta_count; i++) {
         const struct hifs_meta_map_delta *delta = &bld->deltas[i];
 
-        hifs_meta_sha256_update_u64(&ctx, delta->block_no);
-        hifs_meta_sha256_update_u32(&ctx, delta->generation);
-        SHA256_Update(&ctx, delta->content_hash, sizeof(delta->content_hash));
-        SHA256_Update(&ctx, delta->stripe_id, sizeof(delta->stripe_id));
+        if (!hifs_meta_sha256_update_u64(ctx, delta->block_no) ||
+            !hifs_meta_sha256_update_u32(ctx, delta->generation) ||
+            !hifs_meta_sha256_update(ctx, delta->content_hash, sizeof(delta->content_hash)) ||
+            !hifs_meta_sha256_update(ctx, delta->stripe_id, sizeof(delta->stripe_id))) {
+            goto fail;
+        }
     }
 
-    hifs_meta_sha256_finish(&ctx, out);
+    if (hifs_meta_sha256_finish(&ctx, out)) {
+        return;
+    }
+
+fail:
+    if (ctx) {
+        EVP_MD_CTX_free(ctx);
+    }
+    memset(out, 0, sizeof(*out));
 }
 
 int hifs_meta_ctx_init(struct hifs_meta_ctx *ctx)
@@ -374,35 +394,97 @@ int hifs_meta_map_commit(struct hifs_meta_ctx *ctx,
     return 0;
 }
 
-static void hifs_meta_sha256_begin_tagged(SHA256_CTX *ctx, const char *tag)
+static EVP_MD_CTX *hifs_meta_sha256_new(void)
 {
-    SHA256_Init(ctx);
-    SHA256_Update(ctx, tag, strlen(tag));
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+
+    if (!ctx) {
+        return NULL;
+    }
+    if (EVP_DigestInit_ex(ctx, EVP_sha256(), NULL) != 1) {
+        EVP_MD_CTX_free(ctx);
+        return NULL;
+    }
+
+    return ctx;
 }
 
-static void hifs_meta_sha256_finish(SHA256_CTX *ctx, hifs_object_id_t *out)
+static bool hifs_meta_sha256_update(EVP_MD_CTX *ctx, const void *buf, size_t len)
+{
+    if (!ctx) {
+        return false;
+    }
+    if (len == 0) {
+        return true;
+    }
+    return EVP_DigestUpdate(ctx, buf, len) == 1;
+}
+
+static bool hifs_meta_sha256_begin_tagged(EVP_MD_CTX **ctx, const char *tag)
+{
+    if (!ctx) {
+        return false;
+    }
+
+    *ctx = hifs_meta_sha256_new();
+    if (!*ctx) {
+        return false;
+    }
+
+    return hifs_meta_sha256_update(*ctx, tag, strlen(tag));
+}
+
+static bool hifs_meta_sha256_finish(EVP_MD_CTX **ctx, hifs_object_id_t *out)
 {
     unsigned char digest[SHA256_DIGEST_LENGTH];
+    unsigned int digest_len = 0;
+    bool ok = false;
 
-    SHA256_Final(digest, ctx);
+    if (!ctx || !*ctx || !out) {
+        return false;
+    }
+
+    ok = EVP_DigestFinal_ex(*ctx, digest, &digest_len) == 1 &&
+         digest_len >= HIFS_META_OBJECT_ID_SIZE;
+    EVP_MD_CTX_free(*ctx);
+    *ctx = NULL;
+    if (!ok) {
+        return false;
+    }
+
     memcpy(out->bytes, digest, HIFS_META_OBJECT_ID_SIZE);
+    return true;
 }
 
-static void hifs_meta_sha256_finish_bytes(SHA256_CTX *ctx, uint8_t *out_bytes)
+static bool hifs_meta_sha256_finish_bytes(EVP_MD_CTX **ctx, uint8_t *out_bytes)
 {
     unsigned char digest[SHA256_DIGEST_LENGTH];
+    unsigned int digest_len = 0;
+    bool ok = false;
 
-    SHA256_Final(digest, ctx);
+    if (!ctx || !*ctx || !out_bytes) {
+        return false;
+    }
+
+    ok = EVP_DigestFinal_ex(*ctx, digest, &digest_len) == 1 &&
+         digest_len == SHA256_DIGEST_LENGTH;
+    EVP_MD_CTX_free(*ctx);
+    *ctx = NULL;
+    if (!ok) {
+        return false;
+    }
+
     memcpy(out_bytes, digest, SHA256_DIGEST_LENGTH);
+    return true;
 }
 
-static void hifs_meta_sha256_update_id(SHA256_CTX *ctx, const hifs_object_id_t *id)
+static bool hifs_meta_sha256_update_id(EVP_MD_CTX *ctx, const hifs_object_id_t *id)
 {
     if (id) {
-        SHA256_Update(ctx, id->bytes, sizeof(id->bytes));
+        return hifs_meta_sha256_update(ctx, id->bytes, sizeof(id->bytes));
     } else {
         static const uint8_t zero[HIFS_META_OBJECT_ID_SIZE] = {0};
-        SHA256_Update(ctx, zero, sizeof(zero));
+        return hifs_meta_sha256_update(ctx, zero, sizeof(zero));
     }
 }
 
@@ -444,14 +526,19 @@ void hifs_meta_make_dir_node_id(uint64_t volume_id,
                                 const hifs_object_id_t *entries_hash,
                                 hifs_object_id_t *out)
 {
-    SHA256_CTX ctx;
+    EVP_MD_CTX *ctx = NULL;
 
-    hifs_meta_sha256_begin_tagged(&ctx, "DIRNODE");
-    hifs_meta_sha256_update_u64(&ctx, volume_id);
-    hifs_meta_sha256_update_u64(&ctx, dir_inode_key);
-    hifs_meta_sha256_update_u64(&ctx, dir_epoch);
-    hifs_meta_sha256_update_id(&ctx, entries_hash);
-    hifs_meta_sha256_finish(&ctx, out);
+    if (!hifs_meta_sha256_begin_tagged(&ctx, "DIRNODE") ||
+        !hifs_meta_sha256_update_u64(ctx, volume_id) ||
+        !hifs_meta_sha256_update_u64(ctx, dir_inode_key) ||
+        !hifs_meta_sha256_update_u64(ctx, dir_epoch) ||
+        !hifs_meta_sha256_update_id(ctx, entries_hash) ||
+        !hifs_meta_sha256_finish(&ctx, out)) {
+        if (ctx) {
+            EVP_MD_CTX_free(ctx);
+        }
+        memset(out, 0, sizeof(*out));
+    }
 }
 
 void hifs_meta_make_dentry_id(uint64_t volume_id,
@@ -462,20 +549,25 @@ void hifs_meta_make_dentry_id(uint64_t volume_id,
                               uint64_t target_inode_key,
                               hifs_object_id_t *out)
 {
-    SHA256_CTX ctx;
+    EVP_MD_CTX *ctx = NULL;
 
     if (!name) {
         name = "";
         name_len = 0;
     }
 
-    hifs_meta_sha256_begin_tagged(&ctx, "DENTRY");
-    hifs_meta_sha256_update_u64(&ctx, volume_id);
-    hifs_meta_sha256_update_u64(&ctx, parent_inode_key);
-    SHA256_Update(&ctx, name, name_len);
-    hifs_meta_sha256_update_u64(&ctx, dentry_epoch);
-    hifs_meta_sha256_update_u64(&ctx, target_inode_key);
-    hifs_meta_sha256_finish(&ctx, out);
+    if (!hifs_meta_sha256_begin_tagged(&ctx, "DENTRY") ||
+        !hifs_meta_sha256_update_u64(ctx, volume_id) ||
+        !hifs_meta_sha256_update_u64(ctx, parent_inode_key) ||
+        !hifs_meta_sha256_update(ctx, name, name_len) ||
+        !hifs_meta_sha256_update_u64(ctx, dentry_epoch) ||
+        !hifs_meta_sha256_update_u64(ctx, target_inode_key) ||
+        !hifs_meta_sha256_finish(&ctx, out)) {
+        if (ctx) {
+            EVP_MD_CTX_free(ctx);
+        }
+        memset(out, 0, sizeof(*out));
+    }
 }
 
 void hifs_meta_make_inode_id(uint64_t volume_id,
@@ -485,15 +577,20 @@ void hifs_meta_make_inode_id(uint64_t volume_id,
                              const hifs_object_id_t *file_map_root_id,
                              hifs_object_id_t *out)
 {
-    SHA256_CTX ctx;
+    EVP_MD_CTX *ctx = NULL;
 
-    hifs_meta_sha256_begin_tagged(&ctx, "INODE");
-    hifs_meta_sha256_update_u64(&ctx, volume_id);
-    hifs_meta_sha256_update_u64(&ctx, inode_key);
-    hifs_meta_sha256_update_u64(&ctx, inode_epoch);
-    hifs_meta_sha256_update_id(&ctx, inode_meta_hash);
-    hifs_meta_sha256_update_id(&ctx, file_map_root_id);
-    hifs_meta_sha256_finish(&ctx, out);
+    if (!hifs_meta_sha256_begin_tagged(&ctx, "INODE") ||
+        !hifs_meta_sha256_update_u64(ctx, volume_id) ||
+        !hifs_meta_sha256_update_u64(ctx, inode_key) ||
+        !hifs_meta_sha256_update_u64(ctx, inode_epoch) ||
+        !hifs_meta_sha256_update_id(ctx, inode_meta_hash) ||
+        !hifs_meta_sha256_update_id(ctx, file_map_root_id) ||
+        !hifs_meta_sha256_finish(&ctx, out)) {
+        if (ctx) {
+            EVP_MD_CTX_free(ctx);
+        }
+        memset(out, 0, sizeof(*out));
+    }
 }
 
 void hifs_meta_make_map_node_id(uint64_t volume_id,
@@ -504,29 +601,40 @@ void hifs_meta_make_map_node_id(uint64_t volume_id,
                                 const hifs_object_id_t *child_list_hash,
                                 hifs_object_id_t *out)
 {
-    SHA256_CTX ctx;
+    EVP_MD_CTX *ctx = NULL;
 
-    hifs_meta_sha256_begin_tagged(&ctx, "MAP");
-    hifs_meta_sha256_update_u64(&ctx, volume_id);
-    hifs_meta_sha256_update_u64(&ctx, inode_key);
-    hifs_meta_sha256_update_u32(&ctx, map_level);
-    hifs_meta_sha256_update_u64(&ctx, map_index);
-    hifs_meta_sha256_update_u64(&ctx, map_epoch);
-    hifs_meta_sha256_update_id(&ctx, child_list_hash);
-    hifs_meta_sha256_finish(&ctx, out);
+    if (!hifs_meta_sha256_begin_tagged(&ctx, "MAP") ||
+        !hifs_meta_sha256_update_u64(ctx, volume_id) ||
+        !hifs_meta_sha256_update_u64(ctx, inode_key) ||
+        !hifs_meta_sha256_update_u32(ctx, map_level) ||
+        !hifs_meta_sha256_update_u64(ctx, map_index) ||
+        !hifs_meta_sha256_update_u64(ctx, map_epoch) ||
+        !hifs_meta_sha256_update_id(ctx, child_list_hash) ||
+        !hifs_meta_sha256_finish(&ctx, out)) {
+        if (ctx) {
+            EVP_MD_CTX_free(ctx);
+        }
+        memset(out, 0, sizeof(*out));
+    }
 }
 
 void hifs_meta_compute_content_hash(const void *block_bytes,
                                     size_t block_len,
                                     uint8_t out_hash[HIFS_BLOCK_HASH_SIZE])
 {
-    SHA256_CTX ctx;
+    EVP_MD_CTX *ctx = hifs_meta_sha256_new();
 
-    SHA256_Init(&ctx);
-    if (block_bytes && block_len > 0) {
-        SHA256_Update(&ctx, block_bytes, block_len);
+    if (!ctx) {
+        memset(out_hash, 0, HIFS_BLOCK_HASH_SIZE);
+        return;
     }
-    hifs_meta_sha256_finish_bytes(&ctx, out_hash);
+    if (!hifs_meta_sha256_update(ctx, block_bytes, block_len) ||
+        !hifs_meta_sha256_finish_bytes(&ctx, out_hash)) {
+        if (ctx) {
+            EVP_MD_CTX_free(ctx);
+        }
+        memset(out_hash, 0, HIFS_BLOCK_HASH_SIZE);
+    }
 }
 
 void hifs_meta_make_stripe_id(const char *layout_ver,
@@ -538,7 +646,7 @@ void hifs_meta_make_stripe_id(const char *layout_ver,
                               uint64_t placement_epoch,
                               uint8_t out_stripe_id[HIFS_STRIPE_ID_SIZE])
 {
-    SHA256_CTX ctx;
+    EVP_MD_CTX *ctx = NULL;
     const uint8_t *hash_ptr = content_hash;
     uint8_t zero_hash[HIFS_BLOCK_HASH_SIZE];
     const char *tag = "STRIPE";
@@ -548,18 +656,22 @@ void hifs_meta_make_stripe_id(const char *layout_ver,
         hash_ptr = zero_hash;
     }
 
-    SHA256_Init(&ctx);
-    SHA256_Update(&ctx, tag, strlen(tag));
-    if (layout_ver) {
-        SHA256_Update(&ctx, layout_ver, strlen(layout_ver));
+    ctx = hifs_meta_sha256_new();
+    if (!ctx ||
+        !hifs_meta_sha256_update(ctx, tag, strlen(tag)) ||
+        (layout_ver && !hifs_meta_sha256_update(ctx, layout_ver, strlen(layout_ver))) ||
+        !hifs_meta_sha256_update_u64(ctx, volume_id) ||
+        !hifs_meta_sha256_update_u64(ctx, inode_key) ||
+        !hifs_meta_sha256_update_u64(ctx, block_no) ||
+        !hifs_meta_sha256_update_u32(ctx, generation) ||
+        !hifs_meta_sha256_update(ctx, hash_ptr, HIFS_BLOCK_HASH_SIZE) ||
+        !hifs_meta_sha256_update_u64(ctx, placement_epoch) ||
+        !hifs_meta_sha256_finish_bytes(&ctx, out_stripe_id)) {
+        if (ctx) {
+            EVP_MD_CTX_free(ctx);
+        }
+        memset(out_stripe_id, 0, HIFS_STRIPE_ID_SIZE);
     }
-    hifs_meta_sha256_update_u64(&ctx, volume_id);
-    hifs_meta_sha256_update_u64(&ctx, inode_key);
-    hifs_meta_sha256_update_u64(&ctx, block_no);
-    hifs_meta_sha256_update_u32(&ctx, generation);
-    SHA256_Update(&ctx, hash_ptr, HIFS_BLOCK_HASH_SIZE);
-    hifs_meta_sha256_update_u64(&ctx, placement_epoch);
-    hifs_meta_sha256_finish_bytes(&ctx, out_stripe_id);
 }
 
 void hifs_meta_make_shard_key(const uint8_t stripe_id[HIFS_STRIPE_ID_SIZE],
@@ -569,16 +681,20 @@ void hifs_meta_make_shard_key(const uint8_t stripe_id[HIFS_STRIPE_ID_SIZE],
                               uint32_t codec_version,
                               hifs_object_id_t *out)
 {
-    SHA256_CTX ctx;
+    EVP_MD_CTX *ctx = NULL;
 
-    hifs_meta_sha256_begin_tagged(&ctx, "SHARD");
-    SHA256_Update(&ctx, stripe_id, HIFS_STRIPE_ID_SIZE);
-    hifs_meta_sha256_update_u32(&ctx, shard_ordinal);
-    if (codec_name && codec_name_len > 0) {
-        SHA256_Update(&ctx, codec_name, codec_name_len);
+    if (!hifs_meta_sha256_begin_tagged(&ctx, "SHARD") ||
+        !hifs_meta_sha256_update(ctx, stripe_id, HIFS_STRIPE_ID_SIZE) ||
+        !hifs_meta_sha256_update_u32(ctx, shard_ordinal) ||
+        ((codec_name && codec_name_len > 0) &&
+         !hifs_meta_sha256_update(ctx, codec_name, codec_name_len)) ||
+        !hifs_meta_sha256_update_u32(ctx, codec_version) ||
+        !hifs_meta_sha256_finish(&ctx, out)) {
+        if (ctx) {
+            EVP_MD_CTX_free(ctx);
+        }
+        memset(out, 0, sizeof(*out));
     }
-    hifs_meta_sha256_update_u32(&ctx, codec_version);
-    hifs_meta_sha256_finish(&ctx, out);
 }
 
 static int hifs_meta_hex_value(char c)

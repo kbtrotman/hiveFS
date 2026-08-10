@@ -332,9 +332,9 @@ enum hifs_hash_algorithm {
 };
 
 enum hifs_stripe_id_algorithm {
-	HIFS_HASH_ALGO_NONE = 0,
-	HIFS_HASH_ALGO_SHA256 = 1,
-	HIFS_HASH_ALGO_SIPHASH = 2,
+	HIFS_STRIPE_ID_ALGO_NONE = HIFS_HASH_ALGO_NONE,
+	HIFS_STRIPE_ID_ALGO_SHA256 = HIFS_HASH_ALGO_SHA256,
+	HIFS_STRIPE_ID_ALGO_SIPHASH = HIFS_HASH_ALGO_SIPHASH,
 };
 
 #ifdef __KERNEL__
@@ -426,13 +426,13 @@ struct hifs_inode
 	unsigned long	i_runtime_last_sync;
 	__le32		i_cached_epoch;
 	__le32      i_epoch;
-	__le8		i_version;	/* layout version */
-	__le8		i_flags;	/* inode flags: TYPE */
+	__u8		i_version;	/* layout version */
+	__u8		i_flags;	/* inode flags: TYPE */
 	__le32		i_mode;		/* File mode */
 	__le64		i_ino;		/* inode number */
-	__le16_t	i_uid;		/* owner's user id */
-	__le16_t	i_gid;		/* owner's group id */
-	__le16_t	i_hrd_lnk;	/* number of hard links */
+	__le16  	i_uid;		/* owner's user id */
+	__le16  	i_gid;		/* owner's group id */
+	__le16  	i_hrd_lnk;	/* number of hard links */
 	__le32    	i_atime; /* Archive Time */
 	__le32		i_mtime; /* Modified Time */
 	__le32		i_ctime; /* Creation Time */
@@ -444,7 +444,13 @@ struct hifs_inode
 	struct 	hifs_extent extents[HIFS_INODE_TSIZE];
 	__le32		i_blocks;	/* Number of blocks */
 	__le32		i_bytes;	/* Number of bytes */
-	__le8		i_links;    /* Number of links to an inode */
+	__u8		i_links;    /* Number of links to an inode */
+	struct hifs_block_fingerprint i_block_fingerprints[HIFS_MAX_BLOCK_HASHES];
+	__le16		i_hash_count;
+	__le16		i_hash_reserved;
+	__le16		i_hash_head;
+	__le32		i_cache_epoch; /* epoch of the last time this inode was cached on disk */
+	__le32		i_placement_epoch; /* epoch of the last time this inode was synced to disk */
 	__le32	    i_use_count;
 #else
 	// 1st 2 fields replaced by cache system in kernel

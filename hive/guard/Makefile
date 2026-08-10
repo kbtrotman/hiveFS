@@ -31,20 +31,21 @@ UV_LIB := /usr/lib
 #PROTO_HDRS := $(PROTO_SRCS:.proto=.pb.h)
 
 # ---- Sources ----
-SRCS_C  := hive_guard.c hive_guard_tcp.c hive_guard_sql.c hive_guard_auth.c \
-           hive_guard_erasure_code.c hive_guard_raft.c hive_guard_sn_tcp.c \
-           hive_guard_kv.c hive_guard_stats.c hive_guard_sock.c \
-           hive_guard_leasing.c hive_guard_quota.c \
-           hive_guard_rebalance.c hive_guard_meta.c \
-           ../common/hive_common_sql.c ../common/hive_common_sock.c
+LOCAL_SRCS_C := $(sort $(wildcard *.c))
+COMMON_SRCS_C := ../common/hive_common_sql.c ../common/hive_common_sock.c
+
+SRCS_C := $(LOCAL_SRCS_C) $(COMMON_SRCS_C)
+LINK_SRCS_C := $(LOCAL_SRCS_C) $(COMMON_SRCS_C)
 #SRCS_CC := hive_guard_raft_rpc.cc \
 #           hive_guard_raft_statemachine.cc \
 #           hive_guard_raft.cc \
 #           $(PROTO_GEN)
 
 OBJS_C  := $(SRCS_C:.c=.o)
+LINK_OBJS_C := $(LINK_SRCS_C:.c=.o)
 #OBJS_CC := $(SRCS_CC:.cc=.o)
 OBJS    := $(OBJS_C) $(OBJS_CC)
+LINK_OBJS := $(LINK_OBJS_C) $(OBJS_CC)
 
 MAIN := hive_guard
 
@@ -85,10 +86,10 @@ endif
 LIBS :=  -lleveldb  
 
 # ---- Build ----
-all: $(MAIN)
+all: $(OBJS) $(MAIN)
 
-$(MAIN): $(OBJS)
-	$(CXX) -o $@ $(OBJS) $(LDFLAGS) $(LDLIBS)
+$(MAIN): $(LINK_OBJS)
+	$(CXX) -o $@ $(LINK_OBJS) $(LDFLAGS) $(LDLIBS)
 
 %.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@

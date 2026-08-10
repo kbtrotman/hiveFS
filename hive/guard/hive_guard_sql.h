@@ -13,6 +13,7 @@
 #include "hive_guard_auth.h"
 
 struct RaftTokenCommand;
+struct RaftClusterSetting;
 
 /***********************
  * Database  Definitions
@@ -140,6 +141,13 @@ typedef struct {
 	"ON DUPLICATE KEY UPDATE raft_index_at_snap=VALUES(raft_index_at_snap), " \
 	"updated_at=VALUES(updated_at)"
 
+#define SQL_HG_SETTINGS_UPDATE_FIELD \
+	"UPDATE hive_api.settings SET `%s`=%s ORDER BY settings_id ASC LIMIT 1"
+
+#define SQL_HG_SETTINGS_INSERT_DEFAULT_ROW \
+	"INSERT INTO hive_api.settings (settings_id) " \
+	"SELECT 1 FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM hive_api.settings)"
+
 
 /* Prototypes */
 void init_hive_link(void);
@@ -261,3 +269,4 @@ int hg_sql_snapshot_restore_artifact(const char *snapshot_dir,
 int hg_sql_update_token_entry(const struct hive_guard_token_metadata *meta);
 int hg_sql_delete_token_entry(const char *token_value);
 int hg_sql_load_tokens(struct RaftTokenCommand **out_tokens, size_t *out_count);
+int hg_sql_store_cluster_setting(const struct RaftClusterSetting *setting);

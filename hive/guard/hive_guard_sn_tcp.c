@@ -19,6 +19,7 @@
 #include "hive_guard_sock.h"
 #include "hive_guard_raft.h"
 #include "hive_guard_auth.h"
+#include "hive_guard_stats.h"
 #include "../common/hive_common.h"
 
 #include <arpa/inet.h>
@@ -64,6 +65,10 @@ struct stripe_msg_header {
 #define HG_SETTING_RETRY_JITTER_SECONDS 30
 #define HG_SETTING_RETRY_MAX_ENTRIES 64
 
+#define HG_STATS_MSG_MAGIC 0x48535453u
+#define HG_STATS_MSG_VERSION 1
+#define HG_STATS_MSG_CMD_PUSH 1
+
 struct hg_token_metadata_header {
 	uint32_t magic;
 	uint16_t version;
@@ -107,6 +112,63 @@ struct hg_setting_msg_payload {
 struct hg_setting_msg_response {
 	uint32_t magic;
 	int32_t status;
+} __attribute__((packed));
+
+struct hg_stats_msg_header {
+	uint32_t magic;
+	uint16_t version;
+	uint16_t command;
+	uint32_t payload_len;
+} __attribute__((packed));
+
+struct hg_stats_wire_record {
+	uint32_t node_id_be;
+	uint64_t ts_be;
+	uint64_t load_avg_x100_be;
+	uint64_t kv_putblock_calls_be;
+	uint64_t kv_putblock_bytes_be;
+	uint64_t dedup_hits_be;
+	uint64_t dedup_misses_be;
+	uint64_t rocksdb_writes_be;
+	uint64_t rocksdb_write_ns_be;
+	uint64_t contig_calls_be;
+	uint64_t contig_bytes_be;
+	uint64_t tcp_rx_bytes_be;
+	uint64_t tcp_tx_bytes_be;
+
+	uint32_t cpu_be;
+	uint32_t mem_used_be;
+	uint32_t mem_avail_be;
+	uint32_t read_iops_be;
+	uint32_t write_iops_be;
+	uint32_t total_iops_be;
+	uint32_t meta_chan_ps_be;
+	uint32_t incoming_mbps_be;
+	uint32_t cl_outgoing_mbps_be;
+	uint32_t sn_in_mbps_be;
+	uint32_t sn_out_mbps_be;
+	uint32_t writes_mbps_be;
+	uint32_t reads_mbps_be;
+	uint32_t throughput_be;
+	uint32_t c_net_in_be;
+	uint32_t c_net_out_be;
+	uint32_t s_net_in_be;
+	uint32_t s_net_out_be;
+	uint32_t avg_wr_latency_be;
+	uint32_t avg_rd_latency_be;
+	uint32_t sees_warning_be;
+	uint32_t sees_error_be;
+	uint32_t cont1_isok_be;
+	uint32_t cont2_isok_be;
+	uint32_t clients_be;
+
+	uint8_t has_message;
+	uint8_t has_cont1_message;
+	uint8_t has_cont2_message;
+	uint8_t reserved;
+	char message[HG_STATS_MESSAGE_MAX];
+	char cont1_message[HG_STATS_MESSAGE_MAX];
+	char cont2_message[HG_STATS_MESSAGE_MAX];
 } __attribute__((packed));
 
 struct hg_setting_retry_entry {
@@ -320,9 +382,16 @@ int hg_acept_request_to_join_cluster(unsigned int storage_node_id,
 static const struct hive_storage_node *
 hg_find_storage_node(unsigned int storage_node_id);
 static void handle_setting_update_request(int fd);
+static void handle_stats_update_request(int fd);
 static int hg_sn_send_setting_update_to_peer(const struct hive_storage_node *peer,
 					     const char *key,
 					     const char *value);
+static int hg_sn_send_stats_to_peer(const struct hive_storage_node *peer,
+				    const hg_stats_record_t *record);
+static void hg_stats_record_to_wire(struct hg_stats_wire_record *dst,
+				    const hg_stats_record_t *src);
+static void hg_stats_record_from_wire(hg_stats_record_t *dst,
+				      const struct hg_stats_wire_record *src);
 
 static int parse_host_port_string(const char *addr,
 				  char *host_out,
@@ -889,6 +958,182 @@ static void handle_setting_update_request(int fd)
 	close(fd);
 }
 
+static void handle_stats_update_request(int fd)
+{
+	if (fd < 0)
+		return;
+
+	struct hg_stats_msg_header hdr;
+	if (read_full(fd, &hdr, sizeof(hdr)) != (ssize_t)sizeof(hdr)) {
+		close(fd);
+		return;
+	}
+
+	uint32_t magic = ntohl(hdr.magic);
+	uint16_t version = ntohs(hdr.version);
+	uint16_t command = ntohs(hdr.command);
+	uint32_t payload_len = ntohl(hdr.payload_len);
+
+	if (magic != HG_STATS_MSG_MAGIC ||
+	    version != HG_STATS_MSG_VERSION ||
+	    command != HG_STATS_MSG_CMD_PUSH ||
+	    payload_len != sizeof(struct hg_stats_wire_record)) {
+		close(fd);
+		return;
+	}
+
+	struct hg_stats_wire_record payload;
+	if (read_full(fd, &payload, sizeof(payload)) !=
+	    (ssize_t)sizeof(payload)) {
+		close(fd);
+		return;
+	}
+	close(fd);
+
+	hg_stats_record_t record;
+	hg_stats_record_from_wire(&record, &payload);
+	(void)hifs_store_stats(&record);
+}
+
+static void hg_stats_record_to_wire(struct hg_stats_wire_record *dst,
+				    const hg_stats_record_t *src)
+{
+	if (!dst)
+		return;
+	memset(dst, 0, sizeof(*dst));
+	if (!src)
+		return;
+
+#define HG_STATS_WIRE_SET64(field) dst->field##_be = htonll(src->field)
+#define HG_STATS_WIRE_SET32(field) dst->field##_be = htonl(src->field)
+	HG_STATS_WIRE_SET32(node_id);
+	HG_STATS_WIRE_SET64(ts);
+	HG_STATS_WIRE_SET64(load_avg_x100);
+	HG_STATS_WIRE_SET64(kv_putblock_calls);
+	HG_STATS_WIRE_SET64(kv_putblock_bytes);
+	HG_STATS_WIRE_SET64(dedup_hits);
+	HG_STATS_WIRE_SET64(dedup_misses);
+	HG_STATS_WIRE_SET64(rocksdb_writes);
+	HG_STATS_WIRE_SET64(rocksdb_write_ns);
+	HG_STATS_WIRE_SET64(contig_calls);
+	HG_STATS_WIRE_SET64(contig_bytes);
+	HG_STATS_WIRE_SET64(tcp_rx_bytes);
+	HG_STATS_WIRE_SET64(tcp_tx_bytes);
+
+	HG_STATS_WIRE_SET32(cpu);
+	HG_STATS_WIRE_SET32(mem_used);
+	HG_STATS_WIRE_SET32(mem_avail);
+	HG_STATS_WIRE_SET32(read_iops);
+	HG_STATS_WIRE_SET32(write_iops);
+	HG_STATS_WIRE_SET32(total_iops);
+	HG_STATS_WIRE_SET32(meta_chan_ps);
+	HG_STATS_WIRE_SET32(incoming_mbps);
+	HG_STATS_WIRE_SET32(cl_outgoing_mbps);
+	HG_STATS_WIRE_SET32(sn_in_mbps);
+	HG_STATS_WIRE_SET32(sn_out_mbps);
+	HG_STATS_WIRE_SET32(writes_mbps);
+	HG_STATS_WIRE_SET32(reads_mbps);
+	HG_STATS_WIRE_SET32(throughput);
+	HG_STATS_WIRE_SET32(c_net_in);
+	HG_STATS_WIRE_SET32(c_net_out);
+	HG_STATS_WIRE_SET32(s_net_in);
+	HG_STATS_WIRE_SET32(s_net_out);
+	HG_STATS_WIRE_SET32(avg_wr_latency);
+	HG_STATS_WIRE_SET32(avg_rd_latency);
+	HG_STATS_WIRE_SET32(sees_warning);
+	HG_STATS_WIRE_SET32(sees_error);
+	HG_STATS_WIRE_SET32(cont1_isok);
+	HG_STATS_WIRE_SET32(cont2_isok);
+	HG_STATS_WIRE_SET32(clients);
+#undef HG_STATS_WIRE_SET64
+#undef HG_STATS_WIRE_SET32
+
+	dst->has_message = src->has_message;
+	dst->has_cont1_message = src->has_cont1_message;
+	dst->has_cont2_message = src->has_cont2_message;
+
+	if (src->message[0]) {
+		hifs_safe_strcpy(dst->message, sizeof(dst->message), src->message);
+	}
+	if (src->cont1_message[0]) {
+		hifs_safe_strcpy(dst->cont1_message,
+				 sizeof(dst->cont1_message),
+				 src->cont1_message);
+	}
+	if (src->cont2_message[0]) {
+		hifs_safe_strcpy(dst->cont2_message,
+				 sizeof(dst->cont2_message),
+				 src->cont2_message);
+	}
+}
+
+static void hg_stats_record_from_wire(hg_stats_record_t *dst,
+				      const struct hg_stats_wire_record *src)
+{
+	if (!dst)
+		return;
+	memset(dst, 0, sizeof(*dst));
+	if (!src)
+		return;
+
+#define HG_STATS_WIRE_GET64(field) dst->field = ntohll(src->field##_be)
+#define HG_STATS_WIRE_GET32(field) dst->field = ntohl(src->field##_be)
+	HG_STATS_WIRE_GET32(node_id);
+	HG_STATS_WIRE_GET64(ts);
+	HG_STATS_WIRE_GET64(load_avg_x100);
+	HG_STATS_WIRE_GET64(kv_putblock_calls);
+	HG_STATS_WIRE_GET64(kv_putblock_bytes);
+	HG_STATS_WIRE_GET64(dedup_hits);
+	HG_STATS_WIRE_GET64(dedup_misses);
+	HG_STATS_WIRE_GET64(rocksdb_writes);
+	HG_STATS_WIRE_GET64(rocksdb_write_ns);
+	HG_STATS_WIRE_GET64(contig_calls);
+	HG_STATS_WIRE_GET64(contig_bytes);
+	HG_STATS_WIRE_GET64(tcp_rx_bytes);
+	HG_STATS_WIRE_GET64(tcp_tx_bytes);
+
+	HG_STATS_WIRE_GET32(cpu);
+	HG_STATS_WIRE_GET32(mem_used);
+	HG_STATS_WIRE_GET32(mem_avail);
+	HG_STATS_WIRE_GET32(read_iops);
+	HG_STATS_WIRE_GET32(write_iops);
+	HG_STATS_WIRE_GET32(total_iops);
+	HG_STATS_WIRE_GET32(meta_chan_ps);
+	HG_STATS_WIRE_GET32(incoming_mbps);
+	HG_STATS_WIRE_GET32(cl_outgoing_mbps);
+	HG_STATS_WIRE_GET32(sn_in_mbps);
+	HG_STATS_WIRE_GET32(sn_out_mbps);
+	HG_STATS_WIRE_GET32(writes_mbps);
+	HG_STATS_WIRE_GET32(reads_mbps);
+	HG_STATS_WIRE_GET32(throughput);
+	HG_STATS_WIRE_GET32(c_net_in);
+	HG_STATS_WIRE_GET32(c_net_out);
+	HG_STATS_WIRE_GET32(s_net_in);
+	HG_STATS_WIRE_GET32(s_net_out);
+	HG_STATS_WIRE_GET32(avg_wr_latency);
+	HG_STATS_WIRE_GET32(avg_rd_latency);
+	HG_STATS_WIRE_GET32(sees_warning);
+	HG_STATS_WIRE_GET32(sees_error);
+	HG_STATS_WIRE_GET32(cont1_isok);
+	HG_STATS_WIRE_GET32(cont2_isok);
+	HG_STATS_WIRE_GET32(clients);
+#undef HG_STATS_WIRE_GET64
+#undef HG_STATS_WIRE_GET32
+
+	dst->has_message = src->has_message;
+	dst->has_cont1_message = src->has_cont1_message;
+	dst->has_cont2_message = src->has_cont2_message;
+
+	memcpy(dst->message, src->message, sizeof(dst->message));
+	dst->message[sizeof(dst->message) - 1] = '\0';
+	memcpy(dst->cont1_message, src->cont1_message,
+	       sizeof(dst->cont1_message));
+	dst->cont1_message[sizeof(dst->cont1_message) - 1] = '\0';
+	memcpy(dst->cont2_message, src->cont2_message,
+	       sizeof(dst->cont2_message));
+	dst->cont2_message[sizeof(dst->cont2_message) - 1] = '\0';
+}
+
 static void handle_join_cluster_request(int fd)
 {
 	if (fd < 0) {
@@ -960,6 +1205,10 @@ static void *sn_listener_thread(void *arg)
 			}
 			if (magic == HG_SETTING_MSG_MAGIC) {
 				handle_setting_update_request(fd);
+				continue;
+			}
+			if (magic == HG_STATS_MSG_MAGIC) {
+				handle_stats_update_request(fd);
 				continue;
 			}
 		}
@@ -1780,6 +2029,60 @@ static int hg_sn_send_setting_update_to_peer(const struct hive_storage_node *pee
 	return status;
 }
 
+static int hg_sn_send_stats_to_peer(const struct hive_storage_node *peer,
+				    const hg_stats_record_t *record)
+{
+	if (!peer || !record)
+		return -EINVAL;
+
+	char host[256];
+	bool have_host = false;
+	uint16_t port = peer->stripe_port
+		? peer->stripe_port
+		: HIFS_STRIPE_TCP_DEFAULT_PORT;
+
+	if (peer->address[0]) {
+		uint16_t parsed_port = port;
+		if (parse_host_port_string(peer->address,
+					   host,
+					   sizeof(host),
+					   &parsed_port) == 0) {
+			if (parsed_port)
+				port = parsed_port;
+			have_host = true;
+		}
+	}
+	if (!have_host) {
+		const char *fallback = peer->address[0]
+			? peer->address
+			: "127.0.0.1";
+		snprintf(host, sizeof(host), "%s", fallback);
+	}
+
+	int fd = connect_to_host_port(host, port);
+	if (fd < 0)
+		return -EHOSTUNREACH;
+
+	struct hg_stats_wire_record payload;
+	hg_stats_record_to_wire(&payload, record);
+
+	struct hg_stats_msg_header hdr = {
+		.magic = htonl(HG_STATS_MSG_MAGIC),
+		.version = htons(HG_STATS_MSG_VERSION),
+		.command = htons(HG_STATS_MSG_CMD_PUSH),
+		.payload_len = htonl((uint32_t)sizeof(payload)),
+	};
+
+	if (write_full(fd, &hdr, sizeof(hdr)) != (ssize_t)sizeof(hdr) ||
+	    write_full(fd, &payload, sizeof(payload)) != (ssize_t)sizeof(payload)) {
+		close(fd);
+		return -EIO;
+	}
+
+	close(fd);
+	return 0;
+}
+
 static uint64_t hg_setting_now_ns(void)
 {
 	struct timespec ts;
@@ -1909,6 +2212,8 @@ static void *hg_setting_retry_thread_main(void *arg)
 			hg_setting_retry_wake_locked();
 		}
 	}
+
+	return NULL;
 }
 
 static void hg_setting_retry_start_thread_locked(void)
@@ -2118,6 +2423,27 @@ int hg_sn_broadcast_setting_update(const char *key, const char *value)
 		int rc = hg_sn_send_setting_update_to_peer(peer, key, value);
 		if (rc != 0)
 			hg_setting_retry_schedule(peer->id, key, value);
+	}
+	return 0;
+}
+
+int hg_sn_broadcast_stats(const struct hg_stats_record *record)
+{
+	if (!record || !record->node_id)
+		return 0;
+
+	size_t count = 0;
+	const struct hive_storage_node *nodes = hifs_get_storage_nodes(&count);
+	if ((!nodes || count == 0) && hifs_load_storage_nodes())
+		nodes = hifs_get_storage_nodes(&count);
+	if (!nodes || count == 0)
+		return 0;
+
+	for (size_t i = 0; i < count; ++i) {
+		const struct hive_storage_node *peer = &nodes[i];
+		if (!peer->id || peer->id == record->node_id)
+			continue;
+		(void)hg_sn_send_stats_to_peer(peer, record);
 	}
 	return 0;
 }

@@ -230,31 +230,35 @@ static int hifs_compare_inode_newer(const struct hifs_inode_wire *local,
 static void hifs_apply_remote_inode(struct super_block *sb,
                                     const struct hifs_inode_wire *remote)
 {
-    struct hifs_inode host_inode;
+    struct hifs_inode *host_inode;
     struct inode *vfs_inode;
 
     if (!sb || !remote)
         return;
 
-    hifs_inode_wire_to_host(remote, &host_inode);
-    hifs_store_inode(sb, &host_inode);
-    hifs_cache_mark_inode(sb, host_inode.i_ino);
+    host_inode = kzalloc(sizeof(*host_inode), GFP_KERNEL);
+    if (!host_inode)
+        return;
 
-    vfs_inode = ilookup(sb, host_inode.i_ino);
+    hifs_inode_wire_to_host(remote, host_inode);
+    hifs_store_inode(sb, host_inode);
+    hifs_cache_mark_inode(sb, host_inode->i_ino);
+
+    vfs_inode = ilookup(sb, host_inode->i_ino);
     if (vfs_inode) {
         struct hifs_inode *priv = vfs_inode->i_private;
-        kuid_t uid = make_kuid(&init_user_ns, host_inode.i_uid);
-        kgid_t gid = make_kgid(&init_user_ns, host_inode.i_gid);
+        kuid_t uid = make_kuid(&init_user_ns, host_inode->i_uid);
+        kgid_t gid = make_kgid(&init_user_ns, host_inode->i_gid);
         struct timespec64 ts;
 
         if (priv) {
             u32 old_epoch = priv->i_epoch;
 
-            if (old_epoch && old_epoch != host_inode.i_epoch) {
+            if (old_epoch && old_epoch != host_inode->i_epoch) {
                 hifs_cache_invalidate_inode(vfs_inode);
                 priv->i_cached_epoch = 0;
             }
-            memcpy(priv, &host_inode, sizeof(*priv));
+            memcpy(priv, host_inode, sizeof(*priv));
         }
 
         if (uid_valid(uid))
@@ -262,21 +266,23 @@ static void hifs_apply_remote_inode(struct super_block *sb,
         if (gid_valid(gid))
             vfs_inode->i_gid = gid;
 
-        vfs_inode->i_mode = host_inode.i_mode;
-        i_size_write(vfs_inode, host_inode.i_size);
-        vfs_inode->i_blocks = host_inode.i_blocks;
-        set_nlink(vfs_inode, host_inode.i_links);
+        vfs_inode->i_mode = host_inode->i_mode;
+        i_size_write(vfs_inode, host_inode->i_size);
+        vfs_inode->i_blocks = host_inode->i_blocks;
+        set_nlink(vfs_inode, host_inode->i_links);
 
-        ts = (struct timespec64){ .tv_sec = host_inode.i_atime, .tv_nsec = 0 };
+        ts = (struct timespec64){ .tv_sec = host_inode->i_atime, .tv_nsec = 0 };
         inode_set_atime_to_ts(vfs_inode, ts);
-        ts = (struct timespec64){ .tv_sec = host_inode.i_mtime, .tv_nsec = 0 };
+        ts = (struct timespec64){ .tv_sec = host_inode->i_mtime, .tv_nsec = 0 };
         inode_set_mtime_to_ts(vfs_inode, ts);
-        ts = (struct timespec64){ .tv_sec = host_inode.i_ctime, .tv_nsec = 0 };
+        ts = (struct timespec64){ .tv_sec = host_inode->i_ctime, .tv_nsec = 0 };
         inode_set_ctime_to_ts(vfs_inode, ts);
 
         mark_inode_dirty(vfs_inode);
         iput(vfs_inode);
     }
+
+    kfree(host_inode);
 }
 
 static int hifs_apply_remote_block(struct super_block *sb,

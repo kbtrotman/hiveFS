@@ -22,6 +22,8 @@
 #define DEVICE_NAME "sda" // *** CHANGE THIS to the device name later (e.g., vda, nvme0n1) ***
 #define INTERVAL_SEC 30   // Sampling interval in seconds
 
+#define HG_STATS_MESSAGE_MAX 256
+
 uint64_t hg_now_ns(void);
 
 typedef struct {
@@ -131,10 +133,59 @@ typedef struct hg_stats_snapshot {
     uint64_t read_latency_samples;
 } hg_stats_snapshot_t;
 
+typedef struct hg_stats_record {
+    uint32_t node_id;
+    uint64_t ts;
+    uint64_t load_avg_x100;
+    uint64_t kv_putblock_calls;
+    uint64_t kv_putblock_bytes;
+    uint64_t dedup_hits;
+    uint64_t dedup_misses;
+    uint64_t rocksdb_writes;
+    uint64_t rocksdb_write_ns;
+    uint64_t contig_calls;
+    uint64_t contig_bytes;
+    uint64_t tcp_rx_bytes;
+    uint64_t tcp_tx_bytes;
+
+    unsigned int cpu;
+    unsigned int mem_used;
+    unsigned int mem_avail;
+    unsigned int read_iops;
+    unsigned int write_iops;
+    unsigned int total_iops;
+    unsigned int meta_chan_ps;
+    unsigned int incoming_mbps;
+    unsigned int cl_outgoing_mbps;
+    unsigned int sn_in_mbps;
+    unsigned int sn_out_mbps;
+    unsigned int writes_mbps;
+    unsigned int reads_mbps;
+    unsigned int throughput;
+    unsigned int c_net_in;
+    unsigned int c_net_out;
+    unsigned int s_net_in;
+    unsigned int s_net_out;
+    unsigned int avg_wr_latency;
+    unsigned int avg_rd_latency;
+    unsigned int sees_warning;
+    unsigned int sees_error;
+    unsigned int cont1_isok;
+    unsigned int cont2_isok;
+    unsigned int clients;
+
+    uint8_t has_message;
+    uint8_t has_cont1_message;
+    uint8_t has_cont2_message;
+    char message[HG_STATS_MESSAGE_MAX];
+    char cont1_message[HG_STATS_MESSAGE_MAX];
+    char cont2_message[HG_STATS_MESSAGE_MAX];
+} hg_stats_record_t;
+
 // Existing helpers
 int hg_compute_latest_stats(void);
 int hg_read_disk_stats(const char *device, DiskStats *stats);
-int hifs_store_stats(const hg_stats_snapshot_t *snapshot);
+int hifs_store_stats(const hg_stats_record_t *record);
 
 // Thread control
 void hg_stats_flush_periodic_start(int node_id, const char *mysql_dsn_or_cfg);

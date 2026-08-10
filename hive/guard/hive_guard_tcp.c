@@ -23,6 +23,7 @@
 #include "hive_guard.h"
 #include "hive_guard_sql.h"
 #include "hive_guard_stats.h"
+#include "hive_guard_raft.h"
 #include "hive_guard_wbl.h"
 #include "hive_guard_mcl.h"
 #include "../../hifs_shared_defs.h"
@@ -970,15 +971,15 @@ static bool algo_from_string(const char *str,
 	if (!str || !out)
 		return false;
 	if (strcasecmp(str, "sha256") == 0) {
-		*out = HIFS_HASH_ALGO_SHA256;
+		*out = HIFS_STRIPE_ID_ALGO_SHA256;
 		return true;
 	}
 	if (strcasecmp(str, "siphash") == 0) {
-		*out = HIFS_HASH_ALGO_SIPHASH;
+		*out = HIFS_STRIPE_ID_ALGO_SIPHASH;
 		return true;
 	}
 	if (strcasecmp(str, "none") == 0) {
-		*out = HIFS_HASH_ALGO_NONE;
+		*out = HIFS_STRIPE_ID_ALGO_NONE;
 		return true;
 	}
 	return false;
@@ -1273,7 +1274,7 @@ static bool handle_volume_block_put(Client *c, const JVal *root)
 	if (!get_u32(root, "hash_algo", &hash_algo) || !hash_hex)
 		return send_error_json(c->fd, "bad_request", "missing hash metadata");
 	const char *stripe_hex = get_stripe_hex_field(root);
-	enum hifs_stripe_id_algorithm stripe_algo = HIFS_HASH_ALGO_NONE;
+	enum hifs_stripe_id_algorithm stripe_algo = HIFS_STRIPE_ID_ALGO_NONE;
 	uint32_t placement_epoch = 0;
 	uint8_t stripe_bytes[HIFS_STRIPE_ID_SIZE];
 
@@ -1600,7 +1601,7 @@ static void on_signal(int s)
 /* -------------------------------------------------------------------------- */
 /* tcp Server main loop (FROM CLIENT CONNECTIONS)                                                            */
 /* -------------------------------------------------------------------------- */
-int hive_guard_server_main(void)
+int hive_guard_tcp_server_main(void)
 {
 	printf("here!\n");
 	signal(SIGINT, on_signal);

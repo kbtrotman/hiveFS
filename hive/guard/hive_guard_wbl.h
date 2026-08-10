@@ -7,11 +7,15 @@
  *
  */
 
+#pragma once
+
 #include <stdbool.h>
 #include <pthread.h>
 #include <string.h>
 
 #include "../common/hive_common.h"
+#include "../../linux_lkm/hifs_shared_defs.h"
+#include "hive_guard_placement.h"
 
 #define HIVE_WBL_DIR HIVE_DATA_DIR "/hive_wbl"
 #define HIVE_WBLFILE HIVE_WBL_DIR "/wbl-%llu.log"

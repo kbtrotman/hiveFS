@@ -330,7 +330,7 @@ void init_hive_link(void);
 "VALUES (" \
 "%llu, FROM_UNIXTIME(%llu)," \
 "%u, %u, %u, %u, %u, %u, %u, %u, %u, %u, %u, %u, %u, %u," \
-"%llu, %u, %llu, %llu, %llu, %llu, %llu, %llu, %llu, %llu," \
+"%llu, %u, %llu, %llu, %llu, %llu, %llu, %llu, %llu, %llu, %llu," \
 "%u, %u, %u, %u, %u, %u," \
 "%s, %u, %u, %s, %u, %u, %s, %s, %u)"
 

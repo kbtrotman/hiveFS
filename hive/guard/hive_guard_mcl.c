@@ -297,11 +297,14 @@ static void hive_mcl_async_wait_idle(void)
 
 static inline uint64_t hive_mcl_mix64(uint64_t x);
 static inline uint64_t hive_mcl_hash_bytes(const void *data, size_t len, uint64_t seed);
+static inline uint64_t hive_mcl_now_ns(void);
 static struct hive_mcl_mem_table_entry *
 hive_mcl_mem_index_lookup_slot_locked(const struct hive_mcl_index_key *key,
                                       bool create,
                                       bool *is_new);
 static inline struct hive_mcl_index_key hive_mcl_make_map_key(uint64_t inode_key, uint64_t block_no);
+static void hive_mcl_mem_index_track_map_delta(const struct hifs_mcl_map_delta_rec *rec,
+                                               enum hifs_mcl_change_type change_type);
 
 static void hive_mcl_fill_object_id(uint64_t seed, hifs_object_id_t *out)
 {
@@ -1127,9 +1130,10 @@ static void hive_mcl_mem_index_evict_unlocked(void)
     }
 }
 
-static void hive_mcl_mem_index_update_flags(const struct hive_mcl_index_key *key,
-                                            uint32_t set_mask,
-                                            uint32_t clear_mask)
+static void __attribute__((unused))
+hive_mcl_mem_index_update_flags(const struct hive_mcl_index_key *key,
+                                uint32_t set_mask,
+                                uint32_t clear_mask)
 {
     pthread_mutex_lock(&g_mcl_mem_mu);
     struct hive_mcl_mem_table_entry *entry = hive_mcl_mem_index_lookup_slot_locked(key, false, NULL);
@@ -1146,7 +1150,7 @@ static void hive_mcl_mem_index_update_flags(const struct hive_mcl_index_key *key
 static void hive_mcl_mem_index_track_map_delta(const struct hifs_mcl_map_delta_rec *rec,
                                                enum hifs_mcl_change_type change_type)
 {
-    struct hive_mcl_index_key key = hive_mcl_make_map_key(rec->inode_key, rec->block_no);
+    struct hive_mcl_index_key key = hive_mcl_make_map_key(rec->inode_id, rec->block_no);
     bool is_new = false;
 
     pthread_mutex_lock(&g_mcl_mem_mu);
@@ -1176,40 +1180,6 @@ static void hive_mcl_mem_index_track_map_delta(const struct hifs_mcl_map_delta_r
     pthread_mutex_unlock(&g_mcl_mem_mu);
 }
 
-static inline uint64_t hive_mcl_now_ns(void)
-{
-    struct timespec ts;
-
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
-}
-
-static void hive_mcl_mem_cache_put(const struct hive_seg_mcl_block_entry *blk,
-                                   uint64_t txn_id,
-                                   uint32_t generation,
-                                   uint64_t inode_key)
-{
-    struct hive_mcl_mem_table_entry entry;
-    size_t slot;
-
-    entry.block = *blk;
-    entry.txn_id = txn_id;
-    entry.inode_key = inode_key;
-    entry.generation = generation;
-    entry.last_update_ns = hive_mcl_now_ns();
-
-    pthread_mutex_lock(&g_mcl_mem_mu);
-    if (g_mcl_mem_count < HIFS_MCL_MEM_MAX_RECORDS) {
-        slot = (g_mcl_mem_head + g_mcl_mem_count) % HIFS_MCL_MEM_MAX_RECORDS;
-        g_mcl_mem_count++;
-    } else {
-        slot = g_mcl_mem_head;
-        g_mcl_mem_head = (g_mcl_mem_head + 1) % HIFS_MCL_MEM_MAX_RECORDS;
-    }
-    g_mcl_mem_table[slot] = entry;
-    pthread_mutex_unlock(&g_mcl_mem_mu);
-}
-
 int hive_seg_emit_mcl_map_delta(const struct hive_seg_mcl_block_entry *blk,
                                 uint64_t txn_id,
                                 uint32_t generation,
@@ -1224,7 +1194,7 @@ int hive_seg_emit_mcl_map_delta(const struct hive_seg_mcl_block_entry *blk,
 
     rec.txn_id          = txn_id;
     rec.volume_id       = blk->volume_id;
-    rec.inode_key       = inode_key;
+    rec.inode_id        = inode_key;
     rec.block_no        = blk->block_no;
     rec.generation      = generation;
     rec.block_bytes     = blk->block_bytes;
@@ -1235,7 +1205,7 @@ int hive_seg_emit_mcl_map_delta(const struct hive_seg_mcl_block_entry *blk,
     memcpy(rec.content_hash, blk->hash, HIFS_BLOCK_HASH_SIZE);
     memcpy(rec.stripe_id, blk->stripe_id, HIFS_STRIPE_ID_SIZE);
 
-    hive_mcl_mem_cache_put(blk, txn_id, generation, inode_key);
+    hive_mcl_mem_index_track_map_delta(&rec, HIFS_MCL_DELTA_MAP_APPEND);
 
     return hifs_mcl_append(&g_hive_guard_mcl_ctx,
                            CHANGE_MAP_DELTA,

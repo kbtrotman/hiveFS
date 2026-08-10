@@ -22,6 +22,9 @@
 #include <pthread.h>
 #include <time.h>
 #include <openssl/sha.h>
+#include <ctype.h>
+#include <strings.h>
+#include <math.h>
 
 #include "hive_guard.h"
 #include "hive_guard_sql.h"
@@ -63,17 +66,6 @@ static void bytes_to_hex(const uint8_t *src, size_t len, char *dst)
 	dst[len * 2] = '\0';
 }
 
-static int hex_nibble(char c)
-{
-	if (c >= '0' && c <= '9')
-		return c - '0';
-	if (c >= 'a' && c <= 'f')
-		return c - 'a' + 10;
-	if (c >= 'A' && c <= 'F')
-		return c - 'A' + 10;
-	return -1;
-}
-
 static uint32_t sql_to_u32(const char *s)
 {
 	return s ? (uint32_t)strtoul(s, NULL, 10) : 0;
@@ -82,11 +74,6 @@ static uint32_t sql_to_u32(const char *s)
 static uint64_t sql_to_u64(const char *s)
 {
 	return s ? strtoull(s, NULL, 10) : 0ULL;
-}
-
-static const char *safe_str(const char *s)
-{
-	return s ? s : "";
 }
 
 static MYSQL_RES *hifs_execute_sql(const char *sql_string)
@@ -1906,5 +1893,349 @@ int hg_sql_load_tokens(struct RaftTokenCommand **out_tokens, size_t *out_count)
 
 	*out_tokens = tokens;
 	*out_count = idx;
+	return 0;
+}
+#define HG_SETTING_VALUE_SQL_MAX ((HG_CLUSTER_SETTING_VALUE_MAX * 2) + 32)
+#define HG_SETTING_ESCAPED_MAX   ((HG_CLUSTER_SETTING_VALUE_MAX * 2) + 1)
+
+enum hg_sql_setting_type {
+	HG_SQL_SETTING_BOOL,
+	HG_SQL_SETTING_UINT,
+	HG_SQL_SETTING_DOUBLE,
+	HG_SQL_SETTING_STRING,
+};
+
+struct hg_sql_setting_spec {
+	const char *key;
+	const char *column;
+	enum hg_sql_setting_type type;
+	bool nullable;
+};
+
+#define HG_SQL_SETTING_SPEC(_name, _type, _nullable) \
+	{ .key = (_name), .column = (_name), .type = (_type), .nullable = (_nullable) }
+
+static const struct hg_sql_setting_spec hg_sql_setting_specs[] = {
+	HG_SQL_SETTING_SPEC("cluster_allow_gui_management", HG_SQL_SETTING_BOOL, false),
+	HG_SQL_SETTING_SPEC("cluster_encrypt_inter_cluster", HG_SQL_SETTING_BOOL, false),
+	HG_SQL_SETTING_SPEC("cluster_allow_cli_access", HG_SQL_SETTING_BOOL, false),
+	HG_SQL_SETTING_SPEC("cluster_notification_forwarder", HG_SQL_SETTING_STRING, true),
+	HG_SQL_SETTING_SPEC("cluster_pki_username", HG_SQL_SETTING_STRING, true),
+	HG_SQL_SETTING_SPEC("cluster_rollup_initial_minutes", HG_SQL_SETTING_UINT, false),
+	HG_SQL_SETTING_SPEC("cluster_rollup_daily_minutes", HG_SQL_SETTING_UINT, false),
+	HG_SQL_SETTING_SPEC("cluster_rollup_weekly_days", HG_SQL_SETTING_UINT, false),
+	HG_SQL_SETTING_SPEC("fs_client_timeout_ms", HG_SQL_SETTING_UINT, false),
+	HG_SQL_SETTING_SPEC("fs_encrypt_client_traffic", HG_SQL_SETTING_BOOL, false),
+	HG_SQL_SETTING_SPEC("fs_enable_tags", HG_SQL_SETTING_BOOL, false),
+	HG_SQL_SETTING_SPEC("fs_metadata_target", HG_SQL_SETTING_STRING, true),
+	HG_SQL_SETTING_SPEC("fs_log_target", HG_SQL_SETTING_STRING, true),
+	HG_SQL_SETTING_SPEC("fs_metadata_space_gib", HG_SQL_SETTING_UINT, false),
+	HG_SQL_SETTING_SPEC("fs_kv_space_gib", HG_SQL_SETTING_UINT, false),
+	HG_SQL_SETTING_SPEC("fs_log_space_gib", HG_SQL_SETTING_UINT, false),
+	HG_SQL_SETTING_SPEC("perm_users", HG_SQL_SETTING_STRING, true),
+	HG_SQL_SETTING_SPEC("perm_groups", HG_SQL_SETTING_STRING, true),
+	HG_SQL_SETTING_SPEC("perm_roles", HG_SQL_SETTING_STRING, true),
+	HG_SQL_SETTING_SPEC("net_client_interface", HG_SQL_SETTING_STRING, true),
+	HG_SQL_SETTING_SPEC("net_client_auto_dhcp", HG_SQL_SETTING_BOOL, false),
+	HG_SQL_SETTING_SPEC("net_client_ip", HG_SQL_SETTING_STRING, true),
+	HG_SQL_SETTING_SPEC("net_client_netmask", HG_SQL_SETTING_STRING, true),
+	HG_SQL_SETTING_SPEC("net_cluster_interface", HG_SQL_SETTING_STRING, true),
+	HG_SQL_SETTING_SPEC("net_cluster_auto_dhcp", HG_SQL_SETTING_BOOL, false),
+	HG_SQL_SETTING_SPEC("net_cluster_ip", HG_SQL_SETTING_STRING, true),
+	HG_SQL_SETTING_SPEC("net_cluster_netmask", HG_SQL_SETTING_STRING, true),
+	HG_SQL_SETTING_SPEC("net_domain_name", HG_SQL_SETTING_STRING, true),
+	HG_SQL_SETTING_SPEC("net_dns_server", HG_SQL_SETTING_STRING, true),
+	HG_SQL_SETTING_SPEC("net_dns_secondary", HG_SQL_SETTING_STRING, true),
+	HG_SQL_SETTING_SPEC("net_time_config", HG_SQL_SETTING_STRING, true),
+	HG_SQL_SETTING_SPEC("rebal_node_add_fill_ratio", HG_SQL_SETTING_DOUBLE, false),
+	HG_SQL_SETTING_SPEC("rebal_node_add_throttle_bytes", HG_SQL_SETTING_UINT, false),
+	HG_SQL_SETTING_SPEC("rebal_capacity_high_water_ratio", HG_SQL_SETTING_DOUBLE, false),
+	HG_SQL_SETTING_SPEC("rebal_capacity_low_water_ratio", HG_SQL_SETTING_DOUBLE, false),
+	HG_SQL_SETTING_SPEC("rebal_capacity_skew_gap_ratio", HG_SQL_SETTING_DOUBLE, false),
+	HG_SQL_SETTING_SPEC("rebal_capacity_throttle_bytes", HG_SQL_SETTING_UINT, false),
+	HG_SQL_SETTING_SPEC("rebal_hotspot_read_threshold", HG_SQL_SETTING_UINT, false),
+	HG_SQL_SETTING_SPEC("rebal_hotspot_throttle_bytes", HG_SQL_SETTING_UINT, false),
+};
+
+static int hg_sql_setting_trim_copy(const char *value, char *out, size_t out_sz)
+{
+	if (!value || !out || out_sz == 0)
+		return -EINVAL;
+
+	const char *start = value;
+	while (*start && isspace((unsigned char)*start))
+		++start;
+
+	size_t len = strnlen(start, HG_CLUSTER_SETTING_VALUE_MAX);
+	if (len >= HG_CLUSTER_SETTING_VALUE_MAX)
+		return -EINVAL;
+	const char *end = start + len;
+	while (end > start && isspace((unsigned char)end[-1]))
+		--end;
+
+	size_t copy_len = (size_t)(end - start);
+	if (copy_len >= out_sz)
+		return -ENOSPC;
+
+	memcpy(out, start, copy_len);
+	out[copy_len] = '\0';
+	return 0;
+}
+
+static bool hg_sql_setting_value_is_null_literal(const char *value)
+{
+	char tmp[8];
+
+	if (hg_sql_setting_trim_copy(value, tmp, sizeof(tmp)) != 0)
+		return false;
+	if (tmp[0] == '\0')
+		return false;
+
+	return strcasecmp(tmp, "null") == 0;
+}
+
+static int hg_sql_setting_parse_bool(const char *value, bool *out)
+{
+	if (!out)
+		return -EINVAL;
+
+	char tmp[16];
+	int rc = hg_sql_setting_trim_copy(value, tmp, sizeof(tmp));
+	if (rc != 0)
+		return rc;
+	if (tmp[0] == '\0')
+		return -EINVAL;
+
+	for (size_t i = 0; tmp[i]; ++i)
+		tmp[i] = (char)tolower((unsigned char)tmp[i]);
+
+	if (strcmp(tmp, "1") == 0 || strcmp(tmp, "true") == 0 ||
+	    strcmp(tmp, "on") == 0 || strcmp(tmp, "yes") == 0) {
+		*out = true;
+		return 0;
+	}
+	if (strcmp(tmp, "0") == 0 || strcmp(tmp, "false") == 0 ||
+	    strcmp(tmp, "off") == 0 || strcmp(tmp, "no") == 0) {
+		*out = false;
+		return 0;
+	}
+	return -EINVAL;
+}
+
+static int hg_sql_setting_parse_u64(const char *value, unsigned long long *out)
+{
+	if (!out)
+		return -EINVAL;
+
+	char tmp[HG_CLUSTER_SETTING_VALUE_MAX];
+	int rc = hg_sql_setting_trim_copy(value, tmp, sizeof(tmp));
+	if (rc != 0)
+		return rc;
+	if (tmp[0] == '\0')
+		return -EINVAL;
+
+	errno = 0;
+	char *end = NULL;
+	unsigned long long val = strtoull(tmp, &end, 10);
+	if (errno != 0)
+		return -errno;
+	if (!end || *end != '\0')
+		return -EINVAL;
+
+	*out = val;
+	return 0;
+}
+
+static int hg_sql_setting_parse_double(const char *value, double *out)
+{
+	if (!out)
+		return -EINVAL;
+
+	char tmp[HG_CLUSTER_SETTING_VALUE_MAX];
+	int rc = hg_sql_setting_trim_copy(value, tmp, sizeof(tmp));
+	if (rc != 0)
+		return rc;
+	if (tmp[0] == '\0')
+		return -EINVAL;
+
+	errno = 0;
+	char *end = NULL;
+	double val = strtod(tmp, &end);
+	if (errno != 0)
+		return -errno;
+	if (!end || *end != '\0')
+		return -EINVAL;
+	if (!isfinite(val))
+		return -ERANGE;
+
+	*out = val;
+	return 0;
+}
+
+static int hg_sql_setting_format_bool(const char *value, char *out, size_t out_sz)
+{
+	bool parsed = false;
+	int rc = hg_sql_setting_parse_bool(value, &parsed);
+	if (rc != 0)
+		return rc;
+
+	int written = snprintf(out, out_sz, "%d", parsed ? 1 : 0);
+	if (written < 0 || (size_t)written >= out_sz)
+		return -ENOSPC;
+	return 0;
+}
+
+static int hg_sql_setting_format_u64(const char *value, char *out, size_t out_sz)
+{
+	unsigned long long parsed = 0;
+	int rc = hg_sql_setting_parse_u64(value, &parsed);
+	if (rc != 0)
+		return rc;
+
+	int written = snprintf(out, out_sz, "%llu",
+			       (unsigned long long)parsed);
+	if (written < 0 || (size_t)written >= out_sz)
+		return -ENOSPC;
+	return 0;
+}
+
+static int hg_sql_setting_format_double(const char *value, char *out, size_t out_sz)
+{
+	double parsed = 0.0;
+	int rc = hg_sql_setting_parse_double(value, &parsed);
+	if (rc != 0)
+		return rc;
+
+	int written = snprintf(out, out_sz, "%.17g", parsed);
+	if (written < 0 || (size_t)written >= out_sz)
+		return -ENOSPC;
+	return 0;
+}
+
+static int hg_sql_setting_format_string(MYSQL *db,
+					const char *value,
+					bool nullable,
+					char *out,
+					size_t out_sz)
+{
+	if (!db || !value || !out || out_sz == 0)
+		return -EINVAL;
+
+	if (hg_sql_setting_value_is_null_literal(value)) {
+		if (!nullable)
+			return -EINVAL;
+		if (snprintf(out, out_sz, "NULL") >= (int)out_sz)
+			return -ENOSPC;
+		return 0;
+	}
+
+	size_t raw_len = strnlen(value, HG_CLUSTER_SETTING_VALUE_MAX);
+	if (raw_len >= HG_CLUSTER_SETTING_VALUE_MAX)
+		return -EINVAL;
+
+	char escaped[HG_SETTING_ESCAPED_MAX];
+	unsigned long esc_len =
+		mysql_real_escape_string(db, escaped, value,
+					 (unsigned long)raw_len);
+	if (esc_len >= sizeof(escaped))
+		return -ENOSPC;
+
+	int written = snprintf(out, out_sz, "'%s'", escaped);
+	if (written < 0 || (size_t)written >= out_sz)
+		return -ENOSPC;
+	return 0;
+}
+
+static const struct hg_sql_setting_spec *
+hg_sql_setting_find_spec(const char *key)
+{
+	if (!key || !key[0])
+		return NULL;
+
+	for (size_t i = 0; i < ARRAY_SIZE(hg_sql_setting_specs); ++i) {
+		if (strcmp(hg_sql_setting_specs[i].key, key) == 0)
+			return &hg_sql_setting_specs[i];
+	}
+	return NULL;
+}
+
+static int hg_sql_setting_build_value_sql(MYSQL *db,
+					  const struct hg_sql_setting_spec *spec,
+					  const char *value,
+					  char *out,
+					  size_t out_sz)
+{
+	switch (spec->type) {
+	case HG_SQL_SETTING_BOOL:
+		return hg_sql_setting_format_bool(value, out, out_sz);
+	case HG_SQL_SETTING_UINT:
+		return hg_sql_setting_format_u64(value, out, out_sz);
+	case HG_SQL_SETTING_DOUBLE:
+		return hg_sql_setting_format_double(value, out, out_sz);
+	case HG_SQL_SETTING_STRING:
+		return hg_sql_setting_format_string(db, value,
+						    spec->nullable,
+						    out, out_sz);
+	default:
+		return -EINVAL;
+	}
+}
+
+static int hg_sql_settings_ensure_row(MYSQL *db)
+{
+	if (mysql_query(db, SQL_HG_SETTINGS_INSERT_DEFAULT_ROW) != 0) {
+		hifs_warning("hg_sql_store_cluster_setting: unable to ensure settings row: %s",
+			     mysql_error(db));
+		return -EIO;
+	}
+	return 0;
+}
+
+int hg_sql_store_cluster_setting(const struct RaftClusterSetting *setting)
+{
+	if (!setting || !setting->key[0])
+		return -EINVAL;
+
+	const struct hg_sql_setting_spec *spec =
+		hg_sql_setting_find_spec(setting->key);
+	if (!spec) {
+		hifs_warning("hg_sql_store_cluster_setting: unknown setting '%s'",
+			     setting->key);
+		return -ENOENT;
+	}
+
+	MYSQL *db = hg_sql_get_db();
+	if (!db)
+		return -EIO;
+
+	if (hg_sql_settings_ensure_row(db) != 0)
+		return -EIO;
+
+	char value_sql[HG_SETTING_VALUE_SQL_MAX];
+	int rc = hg_sql_setting_build_value_sql(db, spec,
+						setting->value,
+						value_sql,
+						sizeof(value_sql));
+	if (rc != 0) {
+		hifs_warning("hg_sql_store_cluster_setting: invalid value for '%s'",
+			     setting->key);
+		return rc;
+	}
+
+	char query[MAX_QUERY_SIZE];
+	int written = snprintf(query, sizeof(query),
+			       SQL_HG_SETTINGS_UPDATE_FIELD,
+			       spec->column,
+			       value_sql);
+	if (written < 0 || (size_t)written >= sizeof(query))
+		return -ENOSPC;
+
+	if (mysql_query(db, query) != 0) {
+		hifs_warning("hg_sql_store_cluster_setting: update failed for '%s': %s",
+			     setting->key,
+			     mysql_error(db));
+		return -EIO;
+	}
+
 	return 0;
 }

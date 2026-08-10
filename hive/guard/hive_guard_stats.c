@@ -23,6 +23,7 @@
 #include "hive_guard_stats.h"
 #include "hive_guard_sql.h"
 #include "hive_guard.h"
+#include "hive_guard_sn_tcp.h"
 
 #ifndef ARRAY_SIZE
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
@@ -215,31 +216,6 @@ typedef struct {
 	char state[8];
 } hg_status_cache_entry_t;
 
-typedef struct {
-	char disk_name[64];
-	char disk_serial[128];
-	char disk_path[128];
-	char disk_model[128];
-	char disk_vendor[64];
-	char disk_firmware[64];
-	char media_type[16];
-	char interface_type[16];
-	char smart_health[8];
-	char status_reason[256];
-	uint64_t capacity_bytes;
-} hg_disk_status_row_t;
-
-typedef struct {
-	const char *component_type;
-	char component_slot[32];
-	char component_model[128];
-	char component_vendor[64];
-	char component_serial[64];
-	char health_state[8];
-	char health_reason[256];
-	char status_flags[128];
-} hg_hw_component_row_t;
-
 static hg_status_cache_entry_t g_disk_alert_cache[HG_MAX_TRACKED_DISKS];
 static hg_status_cache_entry_t g_hw_alert_cache[HG_MAX_TRACKED_COMPONENTS];
 
@@ -270,29 +246,6 @@ static bool hg_read_sysfs_line(const char *path, char *buf, size_t buf_sz)
 		return false;
 	hg_trim_whitespace(buf);
 	return buf[0] != '\0';
-}
-
-static char *hg_sql_quote_string(const char *value)
-{
-	if (!value)
-		return NULL;
-	char *raw = hifs_get_quoted_value(value);
-	if (!raw)
-		return NULL;
-	if (raw[0] == '\'' || raw[0] == '"')
-		return raw;
-	size_t len = strlen(raw);
-	char *wrapped = malloc(len + 3);
-	if (!wrapped) {
-		free(raw);
-		return NULL;
-	}
-	wrapped[0] = '\'';
-	memcpy(wrapped + 1, raw, len);
-	wrapped[len + 1] = '\'';
-	wrapped[len + 2] = '\0';
-	free(raw);
-	return wrapped;
 }
 
 static bool hg_state_is_alert(const char *state)
@@ -434,104 +387,13 @@ static const char *hg_disk_interface_type(const char *dev)
 
 static bool hg_disk_status_upsert(uint64_t node_id, const hg_disk_status_row_t *row)
 {
-	if (!row || !sqldb.sql_init || !sqldb.conn)
-		return false;
-	char *name_q = hg_sql_quote_string(row->disk_name);
-	char *serial_q = hg_sql_quote_string(row->disk_serial);
-	char *path_q = hg_sql_quote_string(row->disk_path);
-	char *model_q = row->disk_model[0] ? hg_sql_quote_string(row->disk_model) : NULL;
-	char *vendor_q = row->disk_vendor[0] ? hg_sql_quote_string(row->disk_vendor) : NULL;
-	char *fw_q = row->disk_firmware[0] ? hg_sql_quote_string(row->disk_firmware) : NULL;
-	char *media_q = hg_sql_quote_string(row->media_type[0] ? row->media_type : "unknown");
-	char *iface_q = hg_sql_quote_string(row->interface_type[0] ? row->interface_type : "unknown");
-	char *health_q = hg_sql_quote_string(row->smart_health[0] ? row->smart_health : "unknown");
-	char *reason_q = row->status_reason[0] ? hg_sql_quote_string(row->status_reason) : NULL;
-	const char *name_use = name_q ? name_q : "'unknown'";
-	const char *serial_use = serial_q ? serial_q : "'unknown'";
-	const char *path_use = path_q ? path_q : "'unknown'";
-	const char *model_use = model_q ? model_q : "NULL";
-	const char *vendor_use = vendor_q ? vendor_q : "NULL";
-	const char *fw_use = fw_q ? fw_q : "NULL";
-	const char *media_use = media_q ? media_q : "'unknown'";
-	const char *iface_use = iface_q ? iface_q : "'unknown'";
-	const char *health_use = health_q ? health_q : "'unknown'";
-	const char *reason_use = reason_q ? reason_q : "NULL";
-	char sql_query[MAX_QUERY_SIZE];
-	int written = snprintf(sql_query, sizeof(sql_query), HG_SQL_DISK_STATUS_UPSERT,
-			       (unsigned long long)node_id,
-			       name_use,
-			       serial_use,
-			       path_use,
-			       model_use,
-			       vendor_use,
-			       fw_use,
-			       (unsigned long long)row->capacity_bytes,
-			       media_use,
-			       iface_use,
-			       health_use,
-			       reason_use);
-	free(name_q);
-	free(serial_q);
-	free(path_q);
-	free(model_q);
-	free(vendor_q);
-	free(fw_q);
-	free(media_q);
-	free(iface_q);
-	free(health_q);
-	free(reason_q);
-	if (written <= 0 || written >= (int)sizeof(sql_query))
-		return false;
-	return hifs_metadata_async_execute(sql_query);
+	return hg_sql_disk_status_upsert(node_id, row);
 }
 
 static bool hg_hw_status_upsert(uint64_t node_id, const hg_hw_component_row_t *row,
 			        const char *telemetry_json)
 {
-	if (!row || !sqldb.sql_init || !sqldb.conn)
-		return false;
-	char *type_q = hg_sql_quote_string(row->component_type ? row->component_type : "other");
-	char *slot_q = hg_sql_quote_string(row->component_slot);
-	char *serial_q = row->component_serial[0] ? hg_sql_quote_string(row->component_serial) : NULL;
-	char *vendor_q = row->component_vendor[0] ? hg_sql_quote_string(row->component_vendor) : NULL;
-	char *model_q = row->component_model[0] ? hg_sql_quote_string(row->component_model) : NULL;
-	char *state_q = hg_sql_quote_string(row->health_state[0] ? row->health_state : "unknown");
-	char *reason_q = row->health_reason[0] ? hg_sql_quote_string(row->health_reason) : NULL;
-	char *flags_q = row->status_flags[0] ? hg_sql_quote_string(row->status_flags) : hg_sql_quote_string("");
-	char *telemetry_q = (telemetry_json && telemetry_json[0]) ? hg_sql_quote_string(telemetry_json) : NULL;
-	const char *type_use = type_q ? type_q : "'other'";
-	const char *slot_use = slot_q ? slot_q : "'system'";
-	const char *serial_use = serial_q ? serial_q : "NULL";
-	const char *vendor_use = vendor_q ? vendor_q : "NULL";
-	const char *model_use = model_q ? model_q : "NULL";
-	const char *state_use = state_q ? state_q : "'unknown'";
-	const char *reason_use = reason_q ? reason_q : "NULL";
-	const char *flags_use = flags_q ? flags_q : "''";
-	const char *telemetry_use = telemetry_q ? telemetry_q : "NULL";
-	char sql_query[MAX_QUERY_SIZE];
-	int written = snprintf(sql_query, sizeof(sql_query), HG_SQL_HARDWARE_STATUS_UPSERT,
-			       (unsigned long long)node_id,
-			       type_use,
-			       slot_use,
-			       serial_use,
-			       vendor_use,
-			       model_use,
-			       state_use,
-			       reason_use,
-			       flags_use,
-			       telemetry_use);
-	free(type_q);
-	free(slot_q);
-	free(serial_q);
-	free(vendor_q);
-	free(model_q);
-	free(state_q);
-	free(reason_q);
-	free(flags_q);
-	free(telemetry_q);
-	if (written <= 0 || written >= (int)sizeof(sql_query))
-		return false;
-	return hifs_metadata_async_execute(sql_query);
+	return hg_sql_hw_status_upsert(node_id, row, telemetry_json);
 }
 
 static bool hg_disk_should_skip(const char *dev)
@@ -687,7 +549,7 @@ static void hg_record_hw_components(uint64_t node_id)
 	snprintf(telemetry, sizeof(telemetry), "{\"utilization\":%u}", cpu_pct);
 	(void)hg_hw_status_upsert(node_id, &rows[nrows], telemetry);
 	char component_key[96];
-	snprintf(component_key, sizeof(component_key), "hw:cpu:%s", rows[nrows].component_slot);
+	hifs_safe_strcpy(component_key, sizeof(component_key), "hw:cpu:socket0");
 	if (hg_state_cache_should_alert(g_hw_alert_cache, ARRAY_SIZE(g_hw_alert_cache),
 					 component_key, rows[nrows].health_state)) {
 		hg_send_bootstrap_alert(component_key, rows[nrows].health_state,
@@ -708,7 +570,7 @@ static void hg_record_hw_components(uint64_t node_id)
 		 "{\"used_kb\":%llu,\"avail_kb\":%llu}",
 		 (unsigned long long)mem_used, (unsigned long long)mem_avail);
 	(void)hg_hw_status_upsert(node_id, &rows[nrows], telemetry);
-	snprintf(component_key, sizeof(component_key), "hw:memory:%s", rows[nrows].component_slot);
+	hifs_safe_strcpy(component_key, sizeof(component_key), "hw:memory:system");
 	if (hg_state_cache_should_alert(g_hw_alert_cache, ARRAY_SIZE(g_hw_alert_cache),
 					 component_key, rows[nrows].health_state)) {
 		hg_send_bootstrap_alert(component_key, rows[nrows].health_state,
@@ -925,6 +787,84 @@ static hg_stats_snapshot_t hg_stats_take_interval(void)
     s.read_latency_samples = atomic_exchange(&g_stats.read_latency_samples, 0);
 
     return s;
+}
+
+static void hg_stats_build_record(const hg_stats_snapshot_t *snapshot,
+				  hg_stats_record_t *record)
+{
+	if (!record)
+		return;
+
+	memset(record, 0, sizeof(*record));
+	if (!snapshot)
+		return;
+
+	record->node_id = storage_node_id ? (uint32_t)storage_node_id : 0;
+	record->ts = (uint64_t)time(NULL);
+	record->load_avg_x100 = atomic_load(&g_stats.load_avg_x100);
+
+	record->kv_putblock_calls = snapshot->kv_putblock_calls;
+	record->kv_putblock_bytes = snapshot->kv_putblock_bytes;
+	record->dedup_hits = snapshot->dedup_hits;
+	record->dedup_misses = snapshot->dedup_misses;
+	record->rocksdb_writes = snapshot->rocksdb_writes;
+	record->rocksdb_write_ns = snapshot->rocksdb_write_ns;
+	record->contig_calls = snapshot->contig_calls;
+	record->contig_bytes = snapshot->contig_bytes;
+
+	record->cpu = (unsigned int)atomic_load(&g_stats.cpu_counter);
+	record->mem_used = (unsigned int)atomic_load(&g_stats.mem_used_counter);
+	record->mem_avail = (unsigned int)atomic_load(&g_stats.mem_avail_counter);
+	record->read_iops = (unsigned int)atomic_load(&g_stats.read_iops);
+	record->write_iops = (unsigned int)atomic_load(&g_stats.write_iops);
+	record->total_iops = (unsigned int)atomic_load(&g_stats.total_iops);
+	record->meta_chan_ps = (unsigned int)atomic_load(&g_stats.meta_chan_ps);
+	record->incoming_mbps = (unsigned int)atomic_load(&g_stats.incoming_mbps);
+	record->cl_outgoing_mbps =
+		(unsigned int)atomic_load(&g_stats.cl_outgoing_mbps);
+	record->sn_in_mbps = (unsigned int)atomic_load(&g_stats.sn_node_in_mbps);
+	record->sn_out_mbps = (unsigned int)atomic_load(&g_stats.sn_node_out_mbps);
+	record->writes_mbps = (unsigned int)atomic_load(&g_stats.writes_mbps);
+	record->reads_mbps = (unsigned int)atomic_load(&g_stats.reads_mbps);
+	record->throughput = (unsigned int)atomic_load(&g_stats.t_throughput);
+
+	record->c_net_in = (unsigned int)atomic_load(&g_stats.c_net_in_bps);
+	record->c_net_out = (unsigned int)atomic_load(&g_stats.c_net_out_bps);
+	record->s_net_in = (unsigned int)atomic_load(&g_stats.s_net_in);
+	record->s_net_out = (unsigned int)atomic_load(&g_stats.s_net_out);
+	record->avg_wr_latency = (unsigned int)atomic_load(&g_stats.avg_wr_latency);
+	record->avg_rd_latency = (unsigned int)atomic_load(&g_stats.avg_rd_latency);
+	record->sees_warning = (unsigned int)atomic_load(&g_stats.sees_warning);
+	record->sees_error = (unsigned int)atomic_load(&g_stats.sees_error);
+	record->cont1_isok = (unsigned int)atomic_load(&g_stats.cont1_isok);
+	record->cont2_isok = (unsigned int)atomic_load(&g_stats.cont2_isok);
+	record->clients = (unsigned int)atomic_load(&g_stats.clients);
+	record->tcp_rx_bytes = atomic_load(&g_stats.tcp_rx_bytes);
+	record->tcp_tx_bytes = atomic_load(&g_stats.tcp_tx_bytes);
+
+	const char *msg_raw = atomic_load(&g_stats.last_error_msg);
+	if (msg_raw && msg_raw[0]) {
+		record->has_message = 1;
+		snprintf(record->message, sizeof(record->message), "%s", msg_raw);
+	}
+
+	const char *cont1_raw = atomic_load(&g_stats.cont1_message);
+	if (cont1_raw && cont1_raw[0]) {
+		record->has_cont1_message = 1;
+		snprintf(record->cont1_message,
+			 sizeof(record->cont1_message),
+			 "%s",
+			 cont1_raw);
+	}
+
+	const char *cont2_raw = atomic_load(&g_stats.cont2_message);
+	if (cont2_raw && cont2_raw[0]) {
+		record->has_cont2_message = 1;
+		snprintf(record->cont2_message,
+			 sizeof(record->cont2_message),
+			 "%s",
+			 cont2_raw);
+	}
 }
 
 /* -------------------------
@@ -1308,8 +1248,12 @@ static void *hg_stats_thread_main(void *arg)
 	if (hw_node_id)
 		hg_hw_status_tick(hw_node_id);
 
-        // 7) Persist one row
-        (void)hifs_store_stats(&s);
+        // 7) Build a record, broadcast best-effort, then persist locally
+        hg_stats_record_t record;
+        hg_stats_build_record(&s, &record);
+        if (record.node_id != 0)
+            (void)hg_sn_broadcast_stats(&record);
+        (void)hifs_store_stats(&record);
 
         // Optional roll-ups (enable if you want)
         // (void)hg_stats_trim_to_five_minute_marks();
@@ -1532,13 +1476,14 @@ static bool hg_stats_verify_schema_once(void)
 	return ok;
 }
 
+
 /* -----------------------------------------------------
  * DB insert (fixed to use c_net_in_bps/c_net_out_bps)
  * ----------------------------------------------------- */
 
-int hifs_store_stats(const hg_stats_snapshot_t *snapshot)
+int hifs_store_stats(const hg_stats_record_t *record)
 {
-    if (!snapshot)
+    if (!record)
         return 0;
 
     if (!sqldb.sql_init || !sqldb.conn)
@@ -1551,114 +1496,72 @@ int hifs_store_stats(const hg_stats_snapshot_t *snapshot)
     char lavg_buf[32];
     char lavg_sql[36];
 
-    uint64_t lavg_x100 = atomic_load(&g_stats.load_avg_x100);
+    uint64_t lavg_x100 = record->load_avg_x100;
     snprintf(lavg_buf, sizeof(lavg_buf), "%llu.%02llu",
              (unsigned long long)(lavg_x100 / 100ull),
              (unsigned long long)(lavg_x100 % 100ull));
     snprintf(lavg_sql, sizeof(lavg_sql), "'%s'", lavg_buf);
 
-    const char *msg_raw = atomic_load(&g_stats.last_error_msg);
     char *msg_sql = NULL;
-    if (msg_raw && msg_raw[0])
-        msg_sql = hifs_get_quoted_value(msg_raw);
+    if (record->has_message && record->message[0])
+        msg_sql = hifs_get_quoted_value(record->message);
 
-    const char *cont1_raw = atomic_load(&g_stats.cont1_message);
     char *cont1_sql = NULL;
-    if (cont1_raw && cont1_raw[0])
-        cont1_sql = hifs_get_quoted_value(cont1_raw);
+    if (record->has_cont1_message && record->cont1_message[0])
+        cont1_sql = hifs_get_quoted_value(record->cont1_message);
 
-    const char *cont2_raw = atomic_load(&g_stats.cont2_message);
     char *cont2_sql = NULL;
-    if (cont2_raw && cont2_raw[0])
-        cont2_sql = hifs_get_quoted_value(cont2_raw);
+    if (record->has_cont2_message && record->cont2_message[0])
+        cont2_sql = hifs_get_quoted_value(record->cont2_message);
 
-    unsigned int cpu              = (unsigned int)atomic_load(&g_stats.cpu_counter);
-    unsigned int mem_used         = (unsigned int)atomic_load(&g_stats.mem_used_counter);
-    unsigned int mem_avail        = (unsigned int)atomic_load(&g_stats.mem_avail_counter);
-    unsigned int read_iops        = (unsigned int)atomic_load(&g_stats.read_iops);
-    unsigned int write_iops       = (unsigned int)atomic_load(&g_stats.write_iops);
-    unsigned int total_iops       = (unsigned int)atomic_load(&g_stats.total_iops);
-    unsigned int meta_chan_ps     = (unsigned int)atomic_load(&g_stats.meta_chan_ps);
-    unsigned int incoming_mbps    = (unsigned int)atomic_load(&g_stats.incoming_mbps);
-    unsigned int cl_outgoing_mbps = (unsigned int)atomic_load(&g_stats.cl_outgoing_mbps);
-    unsigned int sn_in_mbps       = (unsigned int)atomic_load(&g_stats.sn_node_in_mbps);
-    unsigned int sn_out_mbps      = (unsigned int)atomic_load(&g_stats.sn_node_out_mbps);
-    unsigned int writes_mbps      = (unsigned int)atomic_load(&g_stats.writes_mbps);
-    unsigned int reads_mbps       = (unsigned int)atomic_load(&g_stats.reads_mbps);
-    unsigned int throughput       = (unsigned int)atomic_load(&g_stats.t_throughput);
+    unsigned int kv_putblock_ps =
+        (unsigned int)(record->kv_putblock_calls / INTERVAL_SEC);
 
-    uint64_t kv_putblock_calls    = snapshot->kv_putblock_calls;
-    unsigned int kv_putblock_ps   = (unsigned int)(kv_putblock_calls / INTERVAL_SEC);
-    uint64_t kv_putblock_bytes    = snapshot->kv_putblock_bytes;
-    uint64_t kv_dedup_hits        = snapshot->dedup_hits;
-    uint64_t kv_dedup_misses      = snapshot->dedup_misses;
-    uint64_t kv_rocksdb_writes    = snapshot->rocksdb_writes;
-    uint64_t kv_rocksdb_write_ns  = snapshot->rocksdb_write_ns;
-    uint64_t contig_calls         = snapshot->contig_calls;
-    uint64_t contig_bytes         = snapshot->contig_bytes;
-    uint64_t tcp_rx_bytes         = atomic_load(&g_stats.tcp_rx_bytes);
-    uint64_t tcp_tx_bytes         = atomic_load(&g_stats.tcp_tx_bytes);
-
-    // FIX: use computed bytes/sec gauges, not the monotonic counters
-    unsigned int c_net_in         = (unsigned int)atomic_load(&g_stats.c_net_in_bps);
-    unsigned int c_net_out        = (unsigned int)atomic_load(&g_stats.c_net_out_bps);
-
-    unsigned int s_net_in         = (unsigned int)atomic_load(&g_stats.s_net_in);   // bytes/sec
-    unsigned int s_net_out        = (unsigned int)atomic_load(&g_stats.s_net_out);  // bytes/sec
-
-    unsigned int avg_wr_latency   = (unsigned int)atomic_load(&g_stats.avg_wr_latency);
-    unsigned int avg_rd_latency   = (unsigned int)atomic_load(&g_stats.avg_rd_latency);
-    unsigned int sees_warning     = (unsigned int)atomic_load(&g_stats.sees_warning);
-    unsigned int sees_error       = (unsigned int)atomic_load(&g_stats.sees_error);
-    unsigned int cont1_isok       = (unsigned int)atomic_load(&g_stats.cont1_isok);
-    unsigned int cont2_isok       = (unsigned int)atomic_load(&g_stats.cont2_isok);
-    unsigned int clients          = (unsigned int)atomic_load(&g_stats.clients);
-
-    uint64_t now_ts = (uint64_t)time(NULL);
+    uint64_t now_ts = record->ts ? record->ts : (uint64_t)time(NULL);
 
     snprintf(sql_query, sizeof(sql_query), SQL_STORAGE_NODE_STATS_INSERT,
-             (unsigned long long)storage_node_id,
+             (unsigned long long)record->node_id,
              (unsigned long long)now_ts,
-             cpu,
-             mem_used,
-             mem_avail,
-             read_iops,
-             write_iops,
-             total_iops,
-             meta_chan_ps,
-             incoming_mbps,
-             cl_outgoing_mbps,
-             sn_in_mbps,
-             sn_out_mbps,
-             writes_mbps,
-             reads_mbps,
-             throughput,
-             (unsigned long long)kv_putblock_calls,
+             record->cpu,
+             record->mem_used,
+             record->mem_avail,
+             record->read_iops,
+             record->write_iops,
+             record->total_iops,
+             record->meta_chan_ps,
+             record->incoming_mbps,
+             record->cl_outgoing_mbps,
+             record->sn_in_mbps,
+             record->sn_out_mbps,
+             record->writes_mbps,
+             record->reads_mbps,
+             record->throughput,
+             (unsigned long long)record->kv_putblock_calls,
              kv_putblock_ps,
-             (unsigned long long)kv_putblock_bytes,
-             (unsigned long long)kv_dedup_hits,
-             (unsigned long long)kv_dedup_misses,
-             (unsigned long long)kv_rocksdb_writes,
-             (unsigned long long)kv_rocksdb_write_ns,
-             (unsigned long long)contig_calls,
-             (unsigned long long)contig_bytes,
-             (unsigned long long)tcp_rx_bytes,
-             (unsigned long long)tcp_tx_bytes,
-             c_net_in,
-             c_net_out,
-             s_net_in,
-             s_net_out,
-             avg_wr_latency,
-             avg_rd_latency,
+             (unsigned long long)record->kv_putblock_bytes,
+             (unsigned long long)record->dedup_hits,
+             (unsigned long long)record->dedup_misses,
+             (unsigned long long)record->rocksdb_writes,
+             (unsigned long long)record->rocksdb_write_ns,
+             (unsigned long long)record->contig_calls,
+             (unsigned long long)record->contig_bytes,
+             (unsigned long long)record->tcp_rx_bytes,
+             (unsigned long long)record->tcp_tx_bytes,
+             record->c_net_in,
+             record->c_net_out,
+             record->s_net_in,
+             record->s_net_out,
+             record->avg_wr_latency,
+             record->avg_rd_latency,
              lavg_sql,
-             sees_warning,
-             sees_error,
+             record->sees_warning,
+             record->sees_error,
              msg_sql ? msg_sql : "''",
-             cont1_isok,
-             cont2_isok,
+             record->cont1_isok,
+             record->cont2_isok,
              cont1_sql ? cont1_sql : "''",
              cont2_sql ? cont2_sql : "''",
-             clients);
+             record->clients);
 
     bool ok = hifs_insert_data(sql_query);
     hifs_debug("storage_node_stats insert %s (affected=%llu last_id=%llu)",

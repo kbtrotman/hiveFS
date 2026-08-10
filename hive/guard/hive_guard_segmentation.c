@@ -62,6 +62,32 @@ static struct hive_seg_seg_map g_seg_seg_map;
 static pthread_mutex_t g_seg_txn_map_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_seg_seg_map_mu = PTHREAD_MUTEX_INITIALIZER;
 
+static inline uint32_t hive_seg_align_len(uint32_t len);
+static int hive_seg_cache_init(void);
+static int hive_seg_write_all(int fd, const void *buf, size_t len);
+static int hive_seg_pwrite_all(int fd,
+                               const void *buf,
+                               size_t len,
+                               off_t off);
+static void hive_seg_outbound_path(char *out,
+                                   size_t out_sz,
+                                   uint32_t node_id,
+                                   uint64_t seg_id);
+static bool hive_seg_index_mem_append(struct hive_seg_index_mem *mem,
+                                      const struct hive_seg_index_disk_rec *rec);
+static void hive_seg_rewrite_index_locked(int fd,
+                                          const struct hive_seg_index_mem *mem,
+                                          uint64_t seg_id,
+                                          const char *label);
+static void hive_seg_log_stripe_persisted_record(uint64_t seg_id,
+                                                 uint8_t persist_bitmap);
+static void hive_seg_log_stripe_reclaimable_record(uint64_t seg_id,
+                                                   bool unchanged);
+static int hive_seg_prepare_fragments(struct hive_seg_block_input *blk,
+                                      uint64_t txn_id,
+                                      uint32_t generation,
+                                      const struct hifs_ec_stripe_set *ec_ptr);
+
 static inline size_t hive_seg_uuid_hash(uint64_t key)
 {
     return (size_t)((key * 0x9e3779b185ebca87ull) >> 1);
@@ -2363,9 +2389,9 @@ static void hive_seg_landing_path(const struct hive_seg_block_input *blk,
     }
     snprintf(out,
              out_sz,
-             HIVE_GUARD_SEGMT_RECV_NEW "/seg-%llu-%u.seg",
+             HIVE_GUARD_SEGMT_RECV_NEW "/seg-%llu-%llu.seg",
              (unsigned long long)blk->landing_loc.seg_id,
-             blk->landing_loc.offset);
+             (unsigned long long)blk->landing_loc.offset);
 }
 
 static bool hive_seg_encode_block(const struct hive_seg_block_input *blk,
@@ -2750,6 +2776,7 @@ static int hive_seg_log_stripe_prepared(uint64_t txn_id,
                                         const struct hifs_seg_loc *frag_locs,
                                         size_t frag_count)
 {
+    (void)stripe_id;
     char txn_uuid[HIVE_SEG_UUID_TEXT_LEN];
     char stripe_uuid[HIVE_SEG_UUID_TEXT_LEN];
     if (!hive_seg_txn_uuid_fill(txn_id, txn_uuid) ||

@@ -37,6 +37,7 @@ struct hive_guard_sock_cluster_join {
 	uint64_t cluster_id;
 	uint64_t node_id;
 	uint64_t min_nodes_req;
+	char job_id[HIVE_JOB_ID_LEN];
 	char cluster_name[GUARD_CLUSTER_NAME_LEN];
 	char cluster_desc[GUARD_CLUSTER_DESC_LEN];
 	char cluster_state[GUARD_SOCK_STATE_LEN];

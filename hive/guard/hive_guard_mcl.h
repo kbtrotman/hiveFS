@@ -7,7 +7,11 @@
  *
  */
 
- #include <string.h>
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
 
 #include "hive_guard_erasure_code.h"
 #include "../common/hive_common.h"
@@ -73,7 +77,7 @@ struct hifs_mcl_map_delta_rec {
     uint64_t volume_id;
     uint64_t root_dentry_id;
     uint64_t inode_id;        /* or object/inode id once wired in */
-    uint64_t dentry_id
+    uint64_t dentry_id;
     uint64_t block_no;
     uint32_t generation;
     uint32_t block_bytes;
@@ -95,8 +99,8 @@ struct change_inode {
 
 struct change_direntry {
     uint64_t direntry_id;
-    struct hifs_direntry old_dentry;
-    struct hifs_direntry new_dentry;
+    struct hifs_volume_dentry old_dentry;
+    struct hifs_volume_dentry new_dentry;
 };
 
 struct change_root_dentry {
@@ -113,8 +117,8 @@ struct change_volume {
 
 struct change_stripe_info_array {
     uint64_t stripe_info_array_id;
-    struct HifsEstripeLocations old_stripe_info_array;
-    struct HifsEstripeLocations new_stripe_info_array;
+    struct HifsEstripeLocations old_stripe_info_array[HIFS_EC_STRIPES];
+    struct HifsEstripeLocations new_stripe_info_array[HIFS_EC_STRIPES];
 };
 
 struct change_segment {
@@ -219,6 +223,11 @@ int hifs_mcl_append_stripe_info_change(struct hifs_mcl_ctx *ctx,
                                        enum hifs_mcl_change_type change_type,
                                        uint64_t txn_id,
                                        const struct change_stripe_info_array *change);
+
+int hive_seg_emit_mcl_map_delta(const struct hive_seg_mcl_block_entry *blk,
+                                uint64_t txn_id,
+                                uint32_t generation,
+                                uint64_t inode_key);
 
 void hifs_mcl_coalescer_run(struct hifs_mcl_ctx *mcl,
                             struct hifs_meta_ctx *meta);

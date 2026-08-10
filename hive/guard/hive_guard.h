@@ -42,7 +42,7 @@
 #define HIFS_GUARD_PORT_STR "7070"
 
 struct hifs_ec_stripe_set {
-	char stripe_id[HIFS_STRIPE_ID_SIZE];
+	uint8_t stripe_id[HIFS_STRIPE_ID_SIZE];
 	enum hifs_stripe_id_algorithm stripe_id_algo;
 	uint32_t placement_epoch;
 	size_t chunk_count;
@@ -77,6 +77,7 @@ extern	uint32_t storage_node_storage_node_connect_timeout_ms;
 
 // Prototypes
 int hive_guard_server_main(void);
+int hive_guard_tcp_server_main(void);
 
 /* hive_guard_erasure_code.c */
 int hifs_ec_ensure_init(void);

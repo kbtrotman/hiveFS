@@ -440,7 +440,7 @@ int hifs_add_dir_record(struct super_block *sb, struct inode *dir, struct dentry
 	return -ENOSPC;
 }
 
-int alloc_inode(struct super_block *sb, struct hifs_inode *hii)
+int hifs_alloc_disk_inode(struct super_block *sb, struct hifs_inode *hii)
 {
 struct hifs_sb_info *hisb;
 	u32 i;
@@ -505,7 +505,7 @@ struct inode *hifs_new_inode(struct inode *dir, struct dentry *dentry, umode_t m
 	if (!hii)
 		return NULL;
 
-	ret = alloc_inode(sb, hii);
+	ret = hifs_alloc_disk_inode(sb, hii);
 	if (ret) {
 		cache_put_inode(&hii);
 		hifs_err("Unable to allocate disk space for inode\n");
@@ -604,8 +604,7 @@ int hifs_create_inode(struct inode *dir, struct dentry *dentry, umode_t mode)
 	return hifs_add_ondir(inode, dir, dentry, mode);
 }
 
-int hifs_mkdir(struct mnt_idmap *idmap, struct inode *dir, struct dentry *dentry, umode_t mode)
-
+int hifs_mkdir_impl(struct inode *dir, struct dentry *dentry, umode_t mode)
 {
 	int ret = 0;
 
@@ -620,6 +619,20 @@ int hifs_mkdir(struct mnt_idmap *idmap, struct inode *dir, struct dentry *dentry
 	dir->i_fop = &hifs_dir_operations;
 
 	return 0;
+}
+
+struct dentry *hifs_mkdir(struct mnt_idmap *idmap, struct inode *dir,
+			  struct dentry *dentry, umode_t mode)
+{
+	int ret;
+
+	(void)idmap;
+
+	ret = hifs_mkdir_impl(dir, dentry, mode);
+	if (ret)
+		return ERR_PTR(ret);
+
+	return NULL;
 }
 
 int hifs_rmdir(struct inode *dir, struct dentry *dentry)

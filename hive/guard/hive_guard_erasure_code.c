@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <endian.h>
+#include <openssl/evp.h>
 #include <openssl/sha.h>
 #include "hive_guard.h"
 #include "hive_guard_kv.h"
@@ -41,6 +42,27 @@ int last_node_in_cascade;
 int cascade_length;
 
 /* ======================= Internal helpers ======================= */
+
+static bool hifs_sha256_digest_bytes(const void *buf,
+                                     size_t len,
+                                     uint8_t out[SHA256_DIGEST_LENGTH])
+{
+    unsigned int digest_len = 0;
+
+    if (!out)
+        return false;
+
+    if (EVP_Digest(buf,
+                   len,
+                   out,
+                   &digest_len,
+                   EVP_sha256(),
+                   NULL) != 1) {
+        return false;
+    }
+
+    return digest_len == SHA256_DIGEST_LENGTH;
+}
 
 static void hifs_ec_check_disable_flag(void)
 {
@@ -239,7 +261,14 @@ static bool hifs_ec_build_plain_stripes(const uint8_t *buf, uint32_t len,
     out->hash_algo = algo;
 
     unsigned char digest[SHA256_DIGEST_LENGTH];
-    SHA256(buf, len, digest);
+
+    if (!hifs_sha256_digest_bytes(buf, len, digest)) {
+        for (size_t i = 0; i < total; ++i)
+            free(out->chunks[i]);
+        free(out->chunks);
+        memset(out, 0, sizeof(*out));
+        return false;
+    }
     memcpy(out->hash, digest, sizeof(out->hash));
 
     return true;
@@ -449,19 +478,33 @@ void hifs_compute_stripe_id(uint64_t volume_id,
 {
 	static const char tag[] = "STRIPE";
 	const char layout[] = HIFS_STRIPE_LAYOUT_VERSION;
-	SHA256_CTX ctx;
+	EVP_MD_CTX *ctx = NULL;
 	uint64_t volume_le = htole64(volume_id);
 	uint64_t block_le = htole64(block_no);
 	uint32_t epoch_le = htole32(placement_epoch);
 	uint8_t digest[SHA256_DIGEST_LENGTH];
+	unsigned int digest_len = 0;
 
-	SHA256_Init(&ctx);
-	SHA256_Update(&ctx, tag, sizeof(tag) - 1);
-	SHA256_Update(&ctx, layout, sizeof(layout) - 1);
-	SHA256_Update(&ctx, &volume_le, sizeof(volume_le));
-	SHA256_Update(&ctx, &block_le, sizeof(block_le));
-	SHA256_Update(&ctx, &epoch_le, sizeof(epoch_le));
-	SHA256_Final(digest, &ctx);
+	ctx = EVP_MD_CTX_new();
+	if (!ctx) {
+		memset(out, 0, HIFS_STRIPE_ID_SIZE);
+		return;
+	}
+
+	if (EVP_DigestInit_ex(ctx, EVP_sha256(), NULL) != 1 ||
+	    EVP_DigestUpdate(ctx, tag, sizeof(tag) - 1) != 1 ||
+	    EVP_DigestUpdate(ctx, layout, sizeof(layout) - 1) != 1 ||
+	    EVP_DigestUpdate(ctx, &volume_le, sizeof(volume_le)) != 1 ||
+	    EVP_DigestUpdate(ctx, &block_le, sizeof(block_le)) != 1 ||
+	    EVP_DigestUpdate(ctx, &epoch_le, sizeof(epoch_le)) != 1 ||
+	    EVP_DigestFinal_ex(ctx, digest, &digest_len) != 1 ||
+	    digest_len < HIFS_STRIPE_ID_SIZE) {
+		EVP_MD_CTX_free(ctx);
+		memset(out, 0, HIFS_STRIPE_ID_SIZE);
+		return;
+	}
+
+	EVP_MD_CTX_free(ctx);
 	memcpy(out, digest, HIFS_STRIPE_ID_SIZE);
 }
 
@@ -521,7 +564,10 @@ bool hifs_volume_block_ec_encode(const uint8_t *buf, uint32_t len,
 			goto fail;
 		}
 		unsigned char digest[HIFS_BLOCK_HASH_SIZE];
-		SHA256(buf, len, digest);
+		if (!hifs_sha256_digest_bytes(buf, len, digest)) {
+			hifs_warning("SHA-256 digest failed");
+			goto fail;
+		}
 		memcpy(out->hash, digest, sizeof(out->hash));
 	}
 
@@ -614,7 +660,7 @@ bool hifs_volume_block_store(uint64_t volume_id, uint64_t block_no,
 		return false;
 
 	ec.placement_epoch = 0;
-	ec.stripe_id_algo = HIFS_HASH_ALGO_SHA256;
+	ec.stripe_id_algo = HIFS_STRIPE_ID_ALGO_SHA256;
 	hifs_compute_stripe_id(volume_id, block_no, ec.placement_epoch,
 			       (uint8_t *)ec.stripe_id);
 
@@ -645,11 +691,11 @@ int hifs_put_block(uint64_t volume_id, uint64_t block_no,
 	if (!data || len == 0 || len > HIFS_DEFAULT_BLOCK_SIZE)
 		return -EINVAL;
 	uint8_t derived_stripe[HIFS_STRIPE_ID_SIZE];
-	if (!stripe_id || stripe_id_algo == HIFS_HASH_ALGO_NONE) {
+	if (!stripe_id || stripe_id_algo == HIFS_STRIPE_ID_ALGO_NONE) {
 		hifs_compute_stripe_id(volume_id, block_no, placement_epoch,
 				       derived_stripe);
 		stripe_id = derived_stripe;
-		stripe_id_algo = HIFS_HASH_ALGO_SHA256;
+		stripe_id_algo = HIFS_STRIPE_ID_ALGO_SHA256;
 	}
 
 	if (hash) {

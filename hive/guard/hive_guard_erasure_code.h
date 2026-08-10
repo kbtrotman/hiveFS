@@ -7,6 +7,8 @@
  *
  */
 
+#pragma once
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,6 +16,8 @@
 #include <inttypes.h>
 
 #include <liberasurecode/erasurecode.h>
+
+#include "../../hifs_shared_defs.h"
 
 #define HIFS_SHARDS_PER_NODE 1  /* one shard per node until we have more ability in setup gui */
 

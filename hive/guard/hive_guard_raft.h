@@ -422,6 +422,7 @@ void hg_raft_shutdown(void);
 
 /* Helper: is this node currently the Raft leader? */
 bool hg_guard_local_can_write(void);
+int hg_guard_setting_store(const struct RaftClusterSetting *setting);
 bool hg_guard_setting_key_is_valid(const char *key);
 bool hg_guard_setting_value_is_valid(const char *value);
 

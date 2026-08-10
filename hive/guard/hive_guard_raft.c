@@ -736,7 +736,7 @@ raft_put_block_serialize(const struct RaftPutBlock *cmd,
 
     struct RaftCmd rcmd = {0};
     rcmd.op_type = HG_OP_PUT_BLOCK;
-    rcmd->u.block = *cmd;
+    rcmd.u.block = *cmd;
 
     out_buf->len = sizeof(struct RaftCmd);
     out_buf->base = (char *)malloc(out_buf->len);
@@ -758,7 +758,7 @@ raft_put_inode_serialize(const struct RaftPutInode *cmd,
 
     struct RaftCmd rcmd = {0};
     rcmd.op_type   = HG_OP_PUT_INODE;
-    rcmd->u.inode   = *cmd;
+    rcmd.u.inode   = *cmd;
 
     out_buf->len = sizeof(struct RaftCmd);
     out_buf->base = (char *)malloc(out_buf->len);
@@ -1064,7 +1064,7 @@ static int hg_raft_apply_cmd(const struct RaftCmd *cmd, uint64_t log_index)
     }
 
     default:
-        return hg_raft_handle_unimplemented(&cmd);
+        return hg_raft_handle_unimplemented(cmd);
     }
     return 0;
 }
