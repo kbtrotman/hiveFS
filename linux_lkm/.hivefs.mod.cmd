@@ -1,1 +1,0 @@
-savedcmd_hivefs.mod := printf '%s\n'   hifs.o hifs_kern.o hicom_kern_mm.o hicom_kern_prot.o hifs_superblock.o hifs_inode.o hifs_dir.o hifs_file.o hifs_cache.o hifs_dedupe.o hifs_cluster.o | awk '!x[$$0]++ { print("./"$$0) }' > hivefs.mod
