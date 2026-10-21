@@ -38,7 +38,7 @@ static void hifs_prepare_volume_super(struct super_block *sb,
 {
 	u64 blocks, free_blocks;
 	u64 maxbytes = (u64)MAX_LFS_FILESIZE;
-	char label[sizeof(info->disk.s_volume_name)];
+	char label[sizeof(info->disk.s_volume_name) + 1];
 
 	if (!sb || !info)
 		return;
@@ -73,7 +73,7 @@ static void hifs_prepare_volume_super(struct super_block *sb,
 		info->vol_super.s_flags = info->disk.s_flags;
 
 	memset(label, 0, sizeof(label));
-	memcpy(label, info->disk.s_volume_name, sizeof(label));
+	memcpy(label, info->disk.s_volume_name, sizeof(info->disk.s_volume_name));
 	if (!info->vol_super.s_volume_name[0])
 		strscpy(info->vol_super.s_volume_name, label,
 			sizeof(info->vol_super.s_volume_name));
@@ -163,8 +163,8 @@ static void hifs_apply_root_metadata(struct hifs_inode *inode,
 static struct buffer_head *hifs_bread_at(struct super_block *sb, u64 byte_offset,
 					 unsigned int *intra_block_offset)
 {
-	sector_t block = div64_u64(byte_offset, HIFS_DEFAULT_BLOCK_SIZE);
-	unsigned int offset = byte_offset % HIFS_DEFAULT_BLOCK_SIZE;
+	sector_t block = div64_u64(byte_offset, sb->s_blocksize);
+	unsigned int offset = byte_offset % sb->s_blocksize;
 
 	if (intra_block_offset)
 		*intra_block_offset = offset;
@@ -172,83 +172,57 @@ static struct buffer_head *hifs_bread_at(struct super_block *sb, u64 byte_offset
 	return sb_bread(sb, block);
 }
 
-static void hifs_parse_mount_options(void *data, struct hifs_mount_options *opts)
+enum {
+    Opt_cache,
+    Opt_volume,
+    Opt_io_wait,
+};
+
+const struct fs_parameter_spec hifs_fs_parameters[] = {
+    fsparam_flag("cache", Opt_cache),
+    fsparam_u64("volume", Opt_volume),
+    fsparam_u64("remote", Opt_volume),
+    fsparam_u32("io_wait", Opt_io_wait),
+    {}
+};
+
+static int hifs_parse_param(struct fs_context *fc, struct fs_parameter *param)
 {
-	const char *raw = data ? (const char *)data : NULL;
-	char *options;
-	char *cursor;
-	char *token;
+    struct hifs_mount_options *opts = fc->fs_private;
+    struct fs_parse_result result;
+    int opt;
 
-	if (!opts)
-		return;
-
-	opts->volume_id = HIFS_VOLUME_CACHE_ID;
-	opts->volume_specified = false;
-	opts->io_wait_ms = HIFS_IO_WAIT_DEFAULT_MS;
-	opts->io_wait_specified = false;
-
-	if (!raw || !*raw)
-		return;
-
-	options = kstrdup(raw, GFP_KERNEL);
-	if (!options)
-		return;
-
-	cursor = options;
-	while ((token = strsep(&cursor, ",")) != NULL) {
-		char *value = NULL;
-
-		token = strim(token);
-		if (!*token)
-			continue;
-
-		if (!strcmp(token, "cache")) {
-			opts->volume_id = HIFS_VOLUME_CACHE_ID;
-			opts->volume_specified = true;
-			continue;
-		}
-
-		if (!strncmp(token, "io_wait=", strlen("io_wait="))) {
-			value = token + strlen("io_wait=");
-			if (value && *value) {
-				unsigned int parsed;
-				if (!kstrtouint(value, 0, &parsed)) {
-					opts->io_wait_ms = parsed;
-					opts->io_wait_specified = true;
-				}
-			}
-			continue;
-		}
-
-		if (!strncmp(token, "volume=", strlen("volume=")))
-			value = token + strlen("volume=");
-		else if (!strncmp(token, "remote=", strlen("remote=")))
-			value = token + strlen("remote=");
-
-		if (value && *value) {
-			unsigned long long parsed;
-			if (!kstrtoull(value, 0, &parsed)) {
-				opts->volume_id = parsed;
-				opts->volume_specified = true;
-			}
-			continue;
-		}
-
-		{
-			unsigned long long parsed;
-			if (!kstrtoull(token, 0, &parsed)) {
-				opts->volume_id = parsed;
-				opts->volume_specified = true;
-				continue;
-			}
-		}
-	}
-
-	kfree(options);
+    /* Retain the legacy bare numeric volume option. */
+    if (param->type == fs_value_is_flag) {
+        unsigned long long volume;
+        if (!kstrtoull(param->key, 0, &volume)) {
+            opts->volume_id = volume;
+            opts->volume_specified = true;
+            return 0;
+        }
+    }
+    opt = fs_parse(fc, hifs_fs_parameters, param, &result);
+    if (opt < 0)
+        return opt;
+    switch (opt) {
+    case Opt_cache:
+        opts->volume_id = HIFS_VOLUME_CACHE_ID;
+        opts->volume_specified = true;
+        break;
+    case Opt_volume:
+        opts->volume_id = result.uint_64;
+        opts->volume_specified = true;
+        break;
+    case Opt_io_wait:
+        opts->io_wait_ms = min(result.uint_32, HIFS_IO_WAIT_MAX_MS);
+        opts->io_wait_specified = true;
+        break;
+    }
+    return 0;
 }
 
 /* Load the cache's superblock from disk and initialize the in-memory structures. */
-int hifs_get_super(struct super_block *sb, void *data, int silent)
+static int hifs_get_super(struct super_block *sb, struct fs_context *fc)
 {
 	struct hifs_disk_superblock *disk_sb;
 	struct hifs_sb_info *sb_info = NULL;
@@ -258,25 +232,44 @@ int hifs_get_super(struct super_block *sb, void *data, int silent)
 	unsigned int offset;
 	int ret = 0;
 	struct timespec64 now;
+	const struct hifs_mount_options *opts = fc->fs_private;
 
-	// Whether this is a remote mount or local mount can be determined from 'data' parameter.
-	// Either way, we always load the on-disk superblock to initialize our in-memory structures.
-	// It doesn't matter to us whether it's local or remote, cache only updates on local mount.
+    /* sb_bread() addresses blocks in the current VFS block size. */
+    if (!sb_set_blocksize(sb, HIFS_DEFAULT_BLOCK_SIZE)) {
+        return -EINVAL;
+    }
 	bh = hifs_bread_at(sb, HIFS_SUPER_OFFSET, &offset);
 	if (!bh) {
 		ret = -EIO;
 		goto out;
 	}
 
+    if (sizeof(*disk_sb) > sb->s_blocksize - offset) {
+        ret = -EINVAL;
+        goto out;
+    }
 	disk_sb = (struct hifs_disk_superblock *)(bh->b_data + offset);
+    if (le16_to_cpu(disk_sb->s_magic) != (u16)HIFS_MAGIC_NUM ||
+        le32_to_cpu(disk_sb->s_log_block_size) > PAGE_SHIFT - 10) {
+        ret = -EINVAL;
+        goto out;
+    }
     sb_info = kzalloc(sizeof(*sb_info), GFP_KERNEL);
     if (!sb_info) {
         ret = -ENOMEM;
         goto out;
     }
+    hifs_cache_sync_init(sb, sb_info);
 	sb_info->s_magic = le16_to_cpu(disk_sb->s_magic);
 	sb_info->s_version = le32_to_cpu(disk_sb->s_rev_level);
 	sb_info->s_blocksize = 1024U << le32_to_cpu(disk_sb->s_log_block_size);
+    /* Validate the record layout before attaching caches or writing metadata. */
+    if (sizeof(struct hifs_inode) > sb_info->s_blocksize) {
+        hifs_err("inode record (%zu bytes) exceeds disk block (%u bytes)",
+                 sizeof(struct hifs_inode), sb_info->s_blocksize);
+        ret = -EOPNOTSUPP;
+        goto out;
+    }
 	sb_info->s_block_olt = HIFS_INODE_TABLE_OFFSET / sb_info->s_blocksize;
 	sb_info->s_inode_cnt = le32_to_cpu(disk_sb->s_inodes_count);
 	sb_info->s_last_blk = HIFS_CACHE_SPACE_START / sb_info->s_blocksize;
@@ -313,7 +306,6 @@ int hifs_get_super(struct super_block *sb, void *data, int silent)
     sb->s_magic = sb_info->s_magic;
     sb->s_op = &hifs_sb_operations;
     sb->s_fs_info = sb_info;
-    hifs_cache_sync_init(sb, sb_info);
 
     /* Attach shared cache bitmaps from disk (singleton) only if a local cache mount.*/
         /* Remote mounts do not modify the cache yet, so no need to modify it for them. */
@@ -321,22 +313,12 @@ int hifs_get_super(struct super_block *sb, void *data, int silent)
     if (ret)
         goto out;
 
-    /* Determine volume id and per-mount overrides (if any) */
-    {
-        struct hifs_mount_options opts;
-
-        hifs_parse_mount_options(data, &opts);
-        sb_info->volume_id = opts.volume_id;
-        sb_info->io_wait_ms = hifs_get_io_timeout_ms();
-        sb_info->io_wait_mount_override = false;
-
-        if (opts.io_wait_specified) {
-            sb_info->io_wait_ms = clamp_t(unsigned int, opts.io_wait_ms,
-                                          0U, HIFS_IO_WAIT_MAX_MS);
-            sb_info->io_wait_mount_override = true;
-            hifs_set_mount_io_timeout(sb_info->io_wait_ms);
-        }
-        sb_info->io_wait_ms = hifs_get_io_timeout_ms();
+    sb_info->volume_id = opts->volume_id;
+    sb_info->io_wait_ms = hifs_get_io_timeout_ms();
+    sb_info->io_wait_mount_override = opts->io_wait_specified;
+    if (opts->io_wait_specified) {
+        sb_info->io_wait_ms = opts->io_wait_ms;
+        hifs_set_mount_io_timeout(opts->io_wait_ms);
     }
 
     /* This structure holds the local cache volume and all virtual volumes equally.*/
@@ -361,6 +343,12 @@ int hifs_get_super(struct super_block *sb, void *data, int silent)
 		goto out;
 	}
 
+    if (sizeof(*root_hifsinode) > sb->s_blocksize - offset) {
+        hifs_err("inode record (%zu bytes) exceeds disk block (%lu bytes)",
+                 sizeof(*root_hifsinode), sb->s_blocksize);
+        ret = -EOPNOTSUPP;
+        goto out;
+    }
 	memcpy(root_hifsinode, bh->b_data + offset, sizeof(*root_hifsinode));
 	hifs_prepare_root_dentry(sb_info, root_hifsinode);
 	sb_info->root_epoch = le32_to_cpu(sb_info->root_dentry.rd_epoch);
@@ -431,6 +419,9 @@ int hifs_get_super(struct super_block *sb, void *data, int silent)
 		  root_hifsinode->i_hrd_lnk ? root_hifsinode->i_hrd_lnk : 1);
 
 	sb->s_root = d_make_root(root_inode);
+    /* d_make_root consumes the inode reference on both success and failure. */
+    root_inode = NULL;
+    root_hifsinode = NULL;
 	if (!sb->s_root) {
 		ret = -ENOMEM;
 		goto out;
@@ -441,8 +432,9 @@ out:
         brelse(bh);
     if (ret) {
         if (sb_info) {
-            hifs_dedupe_shutdown(sb_info);
             hifs_cache_sync_shutdown(sb_info);
+            hifs_dedupe_shutdown(sb_info);
+            hifs_cache_detach(sb_info);
             sb_info->sb = NULL;
         }
         if (root_inode)
@@ -455,23 +447,43 @@ out:
 	return ret;
 }
 
-/* Mount a "virtual" or local cache filesystem. Everybody's treated equal now.
- **/
-struct dentry *hifs_mount(struct file_system_type *fs_type, int flags, const char *dev_name, void *data)
+static int hifs_get_tree(struct fs_context *fc)
 {
-	struct dentry *ret;
-    ret = mount_bdev(fs_type, flags, dev_name, data, hifs_get_super);
-	printk(KERN_INFO "#: Mounting hifs \n");
-	
-	if (IS_ERR(ret))
-		printk(KERN_ERR "Error mounting hifs.\n");
-	else
-		printk(KERN_INFO "hivefs is succesfully mounted on: %s\n",
-			dev_name);
-	
-	return ret;
+    return get_tree_bdev(fc, hifs_get_super);
 }
 
+static void hifs_free_fc(struct fs_context *fc)
+{
+    kfree(fc->fs_private);
+}
+
+static int hifs_dup_fc(struct fs_context *fc, struct fs_context *src)
+{
+    fc->fs_private = kmemdup(src->fs_private,
+                            sizeof(struct hifs_mount_options), GFP_KERNEL);
+    return fc->fs_private ? 0 : -ENOMEM;
+}
+
+static const struct fs_context_operations hifs_context_ops = {
+    .free = hifs_free_fc,
+    .dup = hifs_dup_fc,
+    .parse_param = hifs_parse_param,
+    .get_tree = hifs_get_tree,
+};
+
+int hifs_init_fs_context(struct fs_context *fc)
+{
+    struct hifs_mount_options *opts;
+
+    opts = kzalloc(sizeof(*opts), GFP_KERNEL);
+    if (!opts)
+        return -ENOMEM;
+    opts->volume_id = HIFS_VOLUME_CACHE_ID;
+    opts->io_wait_ms = HIFS_IO_WAIT_DEFAULT_MS;
+    fc->fs_private = opts;
+    fc->ops = &hifs_context_ops;
+    return 0;
+}
 
 /* Teardown the virtual or cache filesystem. */
 void hifs_kill_superblock(struct super_block *sb)

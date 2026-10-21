@@ -553,6 +553,10 @@ static int hg_execute_plan(struct hg_rebalance_plan *plan)
 		uint32_t dst_shard = move->loc.shard_id;
 		uint64_t new_offset = 0;
 		uint64_t new_estripe_id = hifs_alloc_estripe_id();
+		if (!new_estripe_id) {
+			free(payload);
+			return -EIO;
+		}
 
 		rc = hg_send_tcp_stripes(move->dst_node_id,
 					 dst_shard,

@@ -756,6 +756,14 @@ int hifs_publish_inode(struct super_block *sb, const struct hifs_inode *hii,
         return -EINVAL;
     }
 
+    /* Refuse an incompatible record before sending a command that the
+     * receiver would wait on forever. Never copy beyond frame->data. */
+    if (sizeof(*msg_local) > sizeof(frame->data)) {
+        hifs_err("inode message (%zu bytes) exceeds IPC capacity (%zu bytes)",
+                 sizeof(*msg_local), sizeof(frame->data));
+        return -EMSGSIZE;
+    }
+
     info = (struct hifs_sb_info *)sb->s_fs_info;
     if (!info) {
         hifs_err("publish inode %llu: missing sb info", hii->i_ino);

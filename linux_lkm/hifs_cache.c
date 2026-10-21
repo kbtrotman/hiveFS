@@ -96,6 +96,8 @@ struct hifs_inode *cache_get_inode(void)
 /* Free a hifs_inode back to the slab cache and null the caller's pointer. */
 void cache_put_inode(struct hifs_inode **hii)
 {
+	if (!hii || !*hii)
+		return;
 	printk(KERN_INFO "#: hifs cache_put_inode : di=%p\n", *hii);
 	kmem_cache_free(hifs_inode_cache, *hii);
 	*hii = NULL;

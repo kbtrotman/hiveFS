@@ -831,62 +831,46 @@ static const struct hive_storage_node *find_storage_node(uint32_t node_id)
 	return NULL;
 }
 
-static bool resolve_node_endpoint(const struct hive_storage_node *node,
-					 char *host,
-					 size_t host_len,
-					 uint16_t *port_out)
+bool hifs_storage_node_endpoint(const struct hive_storage_node *node,
+                                 char *host, size_t host_len,
+                                 uint16_t *port_out)
 {
-	if (!node || !host || host_len == 0 || !port_out)
-		return false;
-
-	const char *addr = node->address;
-	const char *host_start = addr;
-	size_t copy_len = 0;
-	const char *port_str = NULL;
-
-	if (addr && *addr) {
-		if (addr[0] == '[') {
-			const char *end = strchr(addr, ']');
-			if (end && end > addr + 1) {
-				host_start = addr + 1;
-				copy_len = (size_t)(end - host_start);
-				if (*(end + 1) == ':')
-					port_str = end + 2;
-			}
-		}
-		if (!port_str) {
-			const char *colon = strrchr(addr, ':');
-			if (colon && strchr(colon + 1, ':') == NULL) {
-				host_start = addr;
-				copy_len = (size_t)(colon - addr);
-				port_str = colon + 1;
-			}
-		}
-		if (copy_len == 0)
-			copy_len = strlen(host_start);
-	} else {
-		host_start = "127.0.0.1";
-		copy_len = strlen(host_start);
-	}
-
-	if (copy_len >= host_len)
-		copy_len = host_len - 1;
-	memcpy(host, host_start, copy_len);
-	host[copy_len] = '\0';
-	if (!*host)
-		snprintf(host, host_len, "%s", "127.0.0.1");
-
-	uint16_t port = node->stripe_port;
-	if (port_str) {
-		char *endptr = NULL;
-		unsigned long val = strtoul(port_str, &endptr, 10);
-		if (endptr && *endptr == '\0' && val > 0 && val <= UINT16_MAX)
-			port = (uint16_t)val;
-	}
-	if (!port)
-		port = HIFS_STRIPE_TCP_DEFAULT_PORT;
-	*port_out = port;
-	return true;
+    if (!node || !host || !host_len || !port_out || !node->address[0])
+        return false;
+    const char *start = node->address;
+    const char *port_str = NULL;
+    size_t len;
+    if (*start == '[') {
+        const char *end = strchr(++start, ']');
+        if (!end || (end[1] && end[1] != ':'))
+            return false;
+        len = (size_t)(end - start);
+        if (end[1] == ':')
+            port_str = end + 2;
+    } else {
+        const char *colon = strchr(start, ':');
+        if (colon && !strchr(colon + 1, ':')) {
+            len = (size_t)(colon - start);
+            port_str = colon + 1;
+        } else {
+            len = strlen(start); /* hostname, IPv4, or bare IPv6 */
+        }
+    }
+    if (!len || len >= host_len)
+        return false;
+    uint16_t port = node->stripe_port ? node->stripe_port : HIFS_STRIPE_TCP_DEFAULT_PORT;
+    if (port_str) {
+        char *end;
+        errno = 0;
+        unsigned long value = strtoul(port_str, &end, 10);
+        if (errno || end == port_str || *end || !value || value > UINT16_MAX)
+            return false;
+        port = (uint16_t)value;
+    }
+    memcpy(host, start, len);
+    host[len] = '\0';
+    *port_out = port;
+    return true;
 }
 
 static bool fetch_stripe_via_tcp(const struct stripe_location *loc,
@@ -908,7 +892,7 @@ static bool fetch_stripe_via_tcp(const struct stripe_location *loc,
 
 	char host[64];
 	uint16_t port = 0;
-	if (!resolve_node_endpoint(node, host, sizeof(host), &port))
+	if (!hifs_storage_node_endpoint(node, host, sizeof(host), &port))
 		return false;
 
 	if (hifs_sn_tcp_fetch(node->id,
@@ -1097,22 +1081,9 @@ bool hifs_volume_block_load(uint64_t volume_id, uint64_t block_no,
         size_t out_len = (size_t)*len;  /* capacity in, size out */
         int rc;
 
-        size_t have_total = 0;
-        for (size_t i = 0; i < TOTAL; ++i) if (encoded_chunks[i]) ++have_total;
-
-        if (have_total == TOTAL) {
-            rc = hicomm_erasure_coding_decode(encoded_chunks, frag_size,
-                                              NUM_DATA, NUM_PARITY,
-                                              buf, &out_len);
-        } else if (have_total >= NUM_DATA) {
-            rc = hicomm_erasure_coding_rebuild_from_partial(encoded_chunks, frag_size,
-                                                            NUM_DATA, NUM_PARITY,
-                                                            buf, &out_len);
-        } else {
-            hifs_warning("Not enough fragments for decode: have %zu, need %u",
-                         have_total, (unsigned)NUM_DATA);
-            goto fail_chunks;
-        }
+        rc = hifs_volume_block_ec_decode(encoded_chunks, frag_size,
+                                         (enum hifs_hash_algorithm)hash_algo,
+                                         vb_entry.block_hash, buf, &out_len);
 
         if (rc == -2) {
             *len = (uint32_t)out_len; /* tell caller required size */

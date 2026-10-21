@@ -240,6 +240,8 @@ void hifs_volume_block_ec_free(struct hifs_ec_stripe_set *ec);
 bool hifs_load_storage_nodes(void);
 const struct hive_storage_node *hifs_get_storage_nodes(size_t *count);
 const struct hive_storage_node *hifs_get_local_storage_node(void);
+bool hifs_storage_node_endpoint(const struct hive_storage_node *node,
+                                 char *host, size_t host_len, uint16_t *port_out);
 bool hifs_store_block_to_stripe_locations(uint64_t volume_id,
                                           uint64_t block_no,
                                           uint8_t hash_algo,

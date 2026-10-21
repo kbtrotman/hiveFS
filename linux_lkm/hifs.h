@@ -21,6 +21,8 @@
 #include <linux/aio.h>
 #include <linux/poll.h>
 #include <linux/fs.h>
+#include <linux/fs_context.h>
+#include <linux/fs_parser.h>
 #include <linux/buffer_head.h>
 #include <linux/time.h>
 #include <linux/ktime.h>
@@ -171,8 +173,8 @@ void hifs_cache_update_flush_interval_all(unsigned long interval_jiffies);
 void hifs_save_sb(struct super_block *sb);
 void hifs_put_super(struct super_block *sb);
 void hifs_kill_superblock(struct super_block *sb);
-int hifs_get_super(struct super_block *sb, void *data, int silent);
-struct dentry *hifs_mount(struct file_system_type *fs_type, int flags, const char *dev_name, void *data);
+int hifs_init_fs_context(struct fs_context *fc);
+extern const struct fs_parameter_spec hifs_fs_parameters[];
 
 
 /* hifs_inode.c */

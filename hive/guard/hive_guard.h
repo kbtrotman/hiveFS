@@ -97,6 +97,13 @@ bool hifs_volume_block_ec_encode(const uint8_t *buf, uint32_t len,
 				 const uint8_t *pre_hash,
 				 struct hifs_ec_stripe_set *out);
 void hifs_volume_block_ec_free(struct hifs_ec_stripe_set *ec);
+/* Decode native EC or tagged replicas, or legacy raw data matching hash.
+ * out_len is capacity on input, length on success (or required size on -2). */
+int hifs_volume_block_ec_decode(uint8_t **chunks, size_t chunk_size,
+                                enum hifs_hash_algorithm algo,
+                                const uint8_t hash[HIFS_BLOCK_HASH_SIZE],
+                                uint8_t *out, size_t *out_len);
+int hicomm_erasure_coding_cleanup(void);
 bool hifs_volume_block_store_encoded(uint64_t volume_id, uint64_t block_no,
 				     const struct hifs_ec_stripe_set *ec);
 int hifs_put_block_stripes(uint64_t volume_id, uint64_t block_no,

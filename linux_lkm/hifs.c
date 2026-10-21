@@ -23,7 +23,9 @@
 struct file_system_type hifs_type = 
 {
     .name = "hivefs",
-    .mount = hifs_mount,
+    .init_fs_context = hifs_init_fs_context,
+    .parameters = hifs_fs_parameters,
+    .fs_flags = FS_REQUIRES_DEV,
     .kill_sb = kill_block_super,
     .owner = THIS_MODULE,
 };
@@ -138,6 +140,7 @@ static int hifs_sync_fs(struct super_block *sb, int wait)
 const struct super_operations hifs_sb_operations = 
 {
 	.destroy_inode = hifs_destroy_inode,
+	.free_inode = free_inode_nonrcu,
 	.put_super = hifs_put_super,
 	.sync_fs = hifs_sync_fs,
 };
@@ -148,21 +151,13 @@ static int __init hifs_init(void)
 {
     int ret;
 
-    ret = register_filesystem(&hifs_type);
-    if (ret != 0) {
-        hifs_err("Failed to register filesystem\n");
-        goto failure;
-    } else {
-        hifs_info("Filesystem registered to kernel\n");
-    }
-
     hifs_inode_cache = kmem_cache_create("hifs_inode",
                                          sizeof(struct hifs_inode),
                                          0, SLAB_HWCACHE_ALIGN, NULL);
     if (!hifs_inode_cache) {
         hifs_err("Failed to create inode slab cache\n");
         ret = -ENOMEM;
-        goto err_unregister_fs;
+        goto failure;
     }
 
     ret = hifs_fifo_init();
@@ -179,16 +174,21 @@ static int __init hifs_init(void)
         goto err_fifo_exit;
     }
 
+    /* Publish the filesystem only after all resources needed by mounts exist. */
+    ret = register_filesystem(&hifs_type);
+    if (ret)
+        goto err_stop_thread;
+
     hifs_info("hive-fs ringbuffer communication manager thread started successful\n");
     return 0;
 
+err_stop_thread:
+    hifs_stop_queue_thread();
 err_fifo_exit:
     hifs_fifo_exit();
 err_destroy_cache:
     kmem_cache_destroy(hifs_inode_cache);
     hifs_inode_cache = NULL;
-err_unregister_fs:
-    unregister_filesystem(&hifs_type);
 failure:
     hifs_err("There were errors when attempting to register the filesystem\n");
     return ret;
@@ -196,33 +196,15 @@ failure:
 
 static void __exit hifs_exit(void)
 {
-    int ret;
-
-    /* Ensure any pending cache items are flushed before teardown. */
-    hifs_flush_dirty_cache_items();
-
+    unregister_filesystem(&hifs_type);
     hifs_stop_queue_thread();
     hifs_fifo_exit();
 
-    if (!hlist_empty(&hifs_type.fs_supers))
-        hifs_warning("hivefs: filesystem still mounted during module unload");
-
-    if (hifs_inode_cache) {
-        kmem_cache_shrink(hifs_inode_cache);
-        kmem_cache_destroy(hifs_inode_cache);
-        hifs_inode_cache = NULL;
-    }
-
-    ret = unregister_filesystem(&hifs_type);
-    if (ret != 0) {
-        hifs_err("Failed to unregister filesystem\n");
-        goto failure;
-    }
+    /* Wait for any deferred inode frees before destroying their private slab. */
+    rcu_barrier();
+    kmem_cache_destroy(hifs_inode_cache);
+    hifs_inode_cache = NULL;
     hifs_info("hiveFS unregistered\n");
-    return;
-
-failure:
-    hifs_err("There were errors when attempting to unregister the filesystem\n");
 }
 
 module_init(hifs_init);

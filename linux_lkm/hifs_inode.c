@@ -264,6 +264,7 @@ void hifs_destroy_inode(struct inode *inode)
 	printk(KERN_INFO "#: hifs freeing private data of inode %p (%lu)\n",
 		hii, inode->i_ino);
 	cache_put_inode(&hii);
+	inode->i_private = NULL;
 }
 
 void hifs_store_inode(struct super_block *sb, struct hifs_inode *hii)
@@ -274,6 +275,11 @@ void hifs_store_inode(struct super_block *sb, struct hifs_inode *hii)
 	uint8_t inode_hash[HIFS_BLOCK_HASH_SIZE];
 	enum hifs_hash_algorithm hash_algo = HIFS_HASH_ALGO_NONE;
 	int dedupe_ret;
+
+    if (!sb || !hii || sizeof(*hii) > sb->s_blocksize) {
+        hifs_err("inode record does not fit its disk block");
+        return;
+    }
 
 	/* put in-core inode */
 	/* Change me: here we just use fact that current allocator is cont.
@@ -286,7 +292,8 @@ void hifs_store_inode(struct super_block *sb, struct hifs_inode *hii)
 	blk = hii->extents[0].block_start - 1;
 
 	bh = sb_bread(sb, blk);
-	BUG_ON(!bh);
+	if (!bh)
+		return;
 
 	in_core = (struct hifs_inode *)(bh->b_data);
 	memcpy(in_core, hii, sizeof(*in_core));
@@ -326,7 +333,7 @@ void hifs_store_inode(struct super_block *sb, struct hifs_inode *hii)
 int hifs_add_dir_record(struct super_block *sb, struct inode *dir, struct dentry *dentry, struct inode *inode)
 {
 	struct buffer_head *bh;
-	struct hifs_inode *parent, *hii;
+	struct hifs_inode *parent;
 	struct hifs_dir_entry *dir_rec;
 	u32 blk, j;
 	uint8_t block_hash[HIFS_BLOCK_HASH_SIZE];
@@ -336,8 +343,11 @@ int hifs_add_dir_record(struct super_block *sb, struct inode *dir, struct dentry
 	u32 logical_block = 0;
 	int i;
 
+	if (dentry->d_name.len >= sizeof(dir_rec->name))
+		return -ENAMETOOLONG;
 	parent = dir->i_private;
-	hii = parent;
+	if (!parent)
+		return -EIO;
 
 	for (i = 0; i < HIFS_INODE_TSIZE; ++i) {
 		const struct hifs_extent *ext = &parent->extents[i];
@@ -348,15 +358,16 @@ int hifs_add_dir_record(struct super_block *sb, struct inode *dir, struct dentry
 
 		for (blk = ext->block_start; blk < blk_end; ++blk, ++logical_block) {
 			bh = sb_bread(sb, blk);
-			BUG_ON(!bh);
+			if (!bh)
+				return -EIO;
 			dir_rec = (struct hifs_dir_entry *)(bh->b_data);
-			for (j = 0; j < sb->s_blocksize; ++j) {
+			for (j = 0; j < sb->s_blocksize / sizeof(*dir_rec); ++j) {
 			/* We found free space */
 			if (dir_rec->inode_nr == HIFS_EMPTY_ENTRY) {
 				dir_rec->inode_nr = inode->i_ino;
-				dir_rec->name_len = strlen(dentry->d_name.name);
-				memset(dir_rec->name, 0, 256);
-				strcpy(dir_rec->name, dentry->d_name.name);
+				dir_rec->name_len = dentry->d_name.len;
+				memset(dir_rec->name, 0, sizeof(dir_rec->name));
+				memcpy(dir_rec->name, dentry->d_name.name, dentry->d_name.len);
 
 				hifs_cache_mark_present(sb, blk);
 				hifs_cache_mark_dirty(sb, blk);
@@ -421,9 +432,9 @@ int hifs_add_dir_record(struct super_block *sb, struct inode *dir, struct dentry
 					}
 					hifs_publish_dentry(sb,
 							    dir->i_ino,
-							    dir_rec->inode_nr,
+							    inode->i_ino,
 							    dentry->d_name.name,
-							    dir_rec->name_len,
+							    dentry->d_name.len,
 							    type,
 							    false,
 							    parent->i_epoch);
@@ -432,7 +443,7 @@ int hifs_add_dir_record(struct super_block *sb, struct inode *dir, struct dentry
 			}
 			dir_rec++;
 		}
-		bforget(bh);
+		brelse(bh);
 	}
 	}
 
@@ -445,6 +456,8 @@ int hifs_alloc_disk_inode(struct super_block *sb, struct hifs_inode *hii)
 struct hifs_sb_info *hisb;
 	u32 i;
 
+	if (!sb || !hii || sizeof(*hii) > sb->s_blocksize)
+		return -EOPNOTSUPP;
 	hisb = sb->s_fs_info;
 	hisb->s_inode_cnt += 1;
 	hisb->disk.s_inodes_count = cpu_to_le32(hisb->s_inode_cnt);
@@ -554,6 +567,8 @@ struct inode *hifs_new_inode(struct inode *dir, struct dentry *dentry, umode_t m
 
 	ret = hifs_add_dir_record(sb, dir, dentry, inode);
 	if (ret) {
+		clear_nlink(inode);
+		unlock_new_inode(inode);
 		iput(inode);
 		return NULL;
 	}
@@ -569,7 +584,6 @@ int hifs_add_ondir(struct inode *inode, struct inode *dir, struct dentry *dentry
 		return -EINVAL;
 
 	d_instantiate(dentry, inode);
-	dget(dentry);
 	unlock_new_inode(inode);
 
 	now = current_time(dir);
@@ -637,99 +651,98 @@ struct dentry *hifs_mkdir(struct mnt_idmap *idmap, struct inode *dir,
 
 int hifs_rmdir(struct inode *dir, struct dentry *dentry)
 {
-	return 0;
+	/* Do not report a successful deletion until it is implemented. */
+	return -EOPNOTSUPP;
 }
 
 void hifs_put_inode(struct inode *inode)
 {
-	struct hifs_inode *ip = inode->i_private;
-
-	cache_put_inode(&ip);
+	hifs_destroy_inode(inode);
 }
 
 int isave_intable(struct super_block *sb, struct hifs_inode *hii, u32 i_block)
 {
-	struct buffer_head *bh;
-	struct hifs_inode *itab;
-	u32 blk = 0;
-	u32 *ptr;
+    struct buffer_head *bh;
+    const struct hifs_inode *itab;
+    u32 blk;
+    u32 *ptr;
 
-	/* get inode table 'file' */
-	bh = sb_bread(sb, HIFS_INODE_TABLE_OFFSET);
-	itab = (struct hifs_inode*)(bh->b_data);
-	/* right now we just allocated one itable extend for files */
-	blk = itab->extents[0].block_start;
-	bforget(bh);
-
-	bh = sb_bread(sb, blk);
-	/* Get block of ino inode*/
-	ptr = (u32 *)(bh->b_data);
-	/* inodes starts from index 1: -2 offset */
-	*(ptr + hii->i_ino - 2) = i_block;
-
-	mark_buffer_dirty(bh);
-	sync_dirty_buffer(bh);
-	brelse(bh);
-
-	return 0;
+    if (!hii || hii->i_ino < 2 || hii->i_ino - 2 >= sb->s_blocksize / sizeof(*ptr))
+        return -ENOSPC;
+    bh = sb_bread(sb, HIFS_INODE_TABLE_OFFSET / sb->s_blocksize);
+    if (!bh)
+        return -EIO;
+    itab = (const struct hifs_inode *)bh->b_data;
+    blk = itab->extents[0].block_start;
+    brelse(bh);
+    bh = sb_bread(sb, blk);
+    if (!bh)
+        return -EIO;
+    ptr = (u32 *)bh->b_data;
+    ptr[hii->i_ino - 2] = i_block;
+    mark_buffer_dirty(bh);
+    int ret = sync_dirty_buffer(bh);
+    brelse(bh);
+    return ret;
 }
 
 struct hifs_inode *hifs_iget(struct super_block *sb, ino_t ino)
 {
-	struct buffer_head *bh;
-	struct hifs_inode *ip;
-	struct hifs_inode *dinode;
-	struct hifs_inode *itab;
-	u32 blk = 0;
-	u32 *ptr;
-	struct hifs_inode *request = NULL;
+    struct buffer_head *bh;
+    const struct hifs_inode *itab;
+    struct hifs_inode *inode;
+    u32 blk;
 
-	if (!hifs_cache_test_inode(sb, ino)) {
-		hifs_debug("inode %lu cache miss", (unsigned long)ino);
-		request = kzalloc(sizeof(*request), GFP_KERNEL);
-		if (!request)
-			return NULL;
-		request->i_ino = ino;
-		if (hifs_publish_inode(sb, request, true) < 0) {
-			kfree(request);
-			return NULL;
-		}
-		kfree(request);
-	}
-
-	/* get inode table 'file' */
-	bh = sb_bread(sb, HIFS_INODE_TABLE_OFFSET);
-	itab = (struct hifs_inode*)(bh->b_data);
-	/* right now we just allocated one itable extend for files */
-	blk = itab->extents[0].block_start;
-	bforget(bh);
-
-	bh = sb_bread(sb, blk);
-	/* Get block of ino inode*/
-	ptr = (u32 *)(bh->b_data);
-	/* inodes starts from index 1: -2 offset */
-	blk = *(ptr + ino - 2);
-	bforget(bh);
-
-	bh = sb_bread(sb, blk);
-	ip = (struct hifs_inode*)bh->b_data;
-	if (ip->i_ino == HIFS_EMPTY_ENTRY)
-		return NULL;
-	dinode = cache_get_inode();
-	memcpy(dinode, ip, sizeof(*ip));
-	hifs_cache_mark_inode(sb, ino);
-	bforget(bh);
-
-	return dinode;
+    if (sizeof(*inode) > sb->s_blocksize || ino < 2 ||
+        ino - 2 >= sb->s_blocksize / sizeof(u32))
+        return NULL;
+    if (!hifs_cache_test_inode(sb, ino)) {
+        struct hifs_inode *request = kzalloc(sizeof(*request), GFP_KERNEL);
+        int ret;
+        if (!request)
+            return NULL;
+        request->i_ino = ino;
+        ret = hifs_publish_inode(sb, request, true);
+        kfree(request);
+        if (ret < 0)
+            return NULL;
+    }
+    bh = sb_bread(sb, HIFS_INODE_TABLE_OFFSET / sb->s_blocksize);
+    if (!bh)
+        return NULL;
+    itab = (const struct hifs_inode *)bh->b_data;
+    blk = itab->extents[0].block_start;
+    brelse(bh);
+    bh = sb_bread(sb, blk);
+    if (!bh)
+        return NULL;
+    blk = ((u32 *)bh->b_data)[ino - 2];
+    brelse(bh);
+    bh = sb_bread(sb, blk);
+    if (!bh)
+        return NULL;
+    itab = (const struct hifs_inode *)bh->b_data;
+    inode = NULL;
+    if (itab->i_ino == ino) {
+        inode = cache_get_inode();
+        if (inode) {
+            memcpy(inode, itab, sizeof(*inode));
+            hifs_cache_mark_inode(sb, ino);
+        }
+    }
+    brelse(bh);
+    return inode;
 }
 
 void hifs_fill_inode(struct super_block *sb, struct inode *des, struct hifs_inode *src)
 {
-	struct hifs_inode *hi = HIFS_I(des);   // or use src directly if that's what i_private is
-	hi->i_epoch = src->i_epoch;
-	if (!hi->i_cached_epoch)
-		hi->i_cache_epoch = src->i_cache_epoch;
-	
+    /* A new VFS inode has no i_private yet. Initialize from the supplied inode. */
+    if (!src->i_cached_epoch)
+        src->i_cached_epoch = src->i_epoch;
+    if (!S_ISDIR(src->i_mode) && !S_ISREG(src->i_mode) && !S_ISLNK(src->i_mode)) {
+        src->i_mode = S_IFREG | 0644;
+    }
+
 	// Normal VFS assigned fields:
 	des->i_mode = src->i_mode;
 	des->i_flags = src->i_flags;
@@ -739,12 +752,6 @@ void hifs_fill_inode(struct super_block *sb, struct inode *des, struct hifs_inod
 	des->i_op = &hifs_inode_operations;
 
 
-	/* Some remote entries may arrive without a type; default to regular file. */
-	if (!S_ISDIR(src->i_mode) && !S_ISREG(src->i_mode) && !S_ISLNK(src->i_mode)) {
-		hifs_warning("inode %llu missing type (mode %#o); defaulting to regular file",
-			     (unsigned long long)src->i_ino, src->i_mode);
-		src->i_mode = S_IFREG | 0644;
-	}
 	inode_set_atime_to_ts(des, hifs_disk_to_timespec(src->i_atime));
 	inode_set_mtime_to_ts(des, hifs_disk_to_timespec(src->i_mtime));
 	inode_set_ctime_to_ts(des, hifs_disk_to_timespec(src->i_ctime));
@@ -771,6 +778,8 @@ struct dentry *hifs_lookup(struct inode *dir, struct dentry *child_dentry, unsig
 	u32 j = 0, i = 0;
 	bool retried = false;
 
+	if (!dparent)
+		return ERR_PTR(-EIO);
 	hifs_dir_epoch_touch(dir);
 
 retry:
@@ -796,32 +805,42 @@ retry:
 				hifs_debug("lookup fetched block %u", blk);
 
 			bh = sb_bread(sb, blk);
-			BUG_ON(!bh);
+			if (!bh)
+				return ERR_PTR(-EIO);
 			dir_rec = (struct hifs_dir_entry *)(bh->b_data);
 
-			for (j = 0; j < sb->s_blocksize; ++j) {
+			for (j = 0; j < sb->s_blocksize / sizeof(*dir_rec); ++j, ++dir_rec) {
 				if (dir_rec->inode_nr == HIFS_EMPTY_ENTRY) {
-					break;
+					continue;
 				}
 
-				if (0 == strcmp(dir_rec->name, child_dentry->d_name.name)) {
+				if (dir_rec->name_len > sizeof(dir_rec->name)) {
+					brelse(bh);
+					return ERR_PTR(-EUCLEAN);
+				}
+				if (dir_rec->name_len == child_dentry->d_name.len &&
+				    !memcmp(dir_rec->name, child_dentry->d_name.name, dir_rec->name_len)) {
 					dchild = hifs_iget(sb, dir_rec->inode_nr);
-					ichild = new_inode(sb);
-					if (!dchild || !ichild) {
-						bforget(bh);
-						return NULL;
-					}
+                    if (!dchild) {
+                        brelse(bh);
+                        return ERR_PTR(-EIO);
+                    }
+                    ichild = new_inode(sb);
+                    if (!ichild) {
+                        cache_put_inode(&dchild);
+                        brelse(bh);
+                        return ERR_PTR(-ENOMEM);
+                    }
 					hifs_fill_inode(sb, ichild, dchild);
 					d_add(child_dentry, ichild);
-					bforget(bh);
-					return child_dentry;
+					brelse(bh);
+					return NULL;
 				}
-				dir_rec++;
 			}
 
 			/* Move to another block */
 			blk++;
-			bforget(bh);
+			brelse(bh);
 		}
 	}
 
@@ -836,5 +855,5 @@ retry:
 		goto retry;
 	}
 	d_add(child_dentry, NULL);
-	return child_dentry;
+	return NULL;
 }

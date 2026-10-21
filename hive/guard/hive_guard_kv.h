@@ -207,6 +207,7 @@ struct hg_meta_shard_obj {
 
 int hg_kv_init(const char *path);
 void hg_kv_shutdown(void);
+int hg_kv_alloc_estripe_id(uint32_t node_id, uint64_t *out);
 
 int hg_kv_put_h2s(uint8_t hash_algo,
                   const uint8_t hash[32],

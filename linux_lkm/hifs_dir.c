@@ -10,61 +10,54 @@
 
 int hifs_readdir(struct file *filp, struct dir_context *ctx)
 {
-	loff_t pos = ctx->pos;
-	struct inode *inode = file_inode(filp);
-	struct super_block *sb = inode->i_sb;
-	struct buffer_head *bh;
-	struct hifs_inode *dinode;
-	struct hifs_dir_entry *dir_rec;
-	u32 j = 0, i = 0;
+    struct inode *inode = file_inode(filp);
+    struct super_block *sb = inode->i_sb;
+    struct hifs_inode *dinode = inode->i_private;
+    loff_t block_pos = 0;
+    size_t slots = sb->s_blocksize / sizeof(struct hifs_dir_entry);
+    unsigned int i;
 
-	dinode = inode->i_private;
+    if (!dinode || !S_ISDIR(inode->i_mode))
+        return -ENOTDIR;
+    if (ctx->pos < 0)
+        return -EINVAL;
+    hifs_dir_epoch_touch(inode);
+    for (i = 0; i < HIFS_INODE_TSIZE; ++i) {
+        const struct hifs_extent *ext = &dinode->extents[i];
+        u32 n;
+        for (n = 0; n < ext->block_count; ++n, block_pos += sb->s_blocksize) {
+            u64 blk = (u64)ext->block_start + n;
+            struct buffer_head *bh;
+            size_t j;
 
-	if (pos)
-		return 0;
-	WARN_ON(!S_ISDIR(dinode->i_mode));
-
-	hifs_dir_epoch_touch(inode);
-
-	/* For each extends from file */
-	for (i = 0; i < HIFS_INODE_TSIZE; ++i) {
-		const struct hifs_extent *ext = &dinode->extents[i];
-		u32 b = ext->block_start;
-		u32 count = ext->block_count;
-		u32 e = b + count;
-		u32 blk = b;
-
-		if (count == 0)
-			continue;
-
-		while (blk < e) {
-			bool cache_hit = hifs_cache_test_present(sb, blk);
-
-			if (hifs_fetch_block(sb, blk) < 0)
-				return -EIO;
-			if (!cache_hit)
-				hifs_debug("readdir fetched block %u", blk);
-
-			bh = sb_bread(sb, blk);
-			BUG_ON(!bh);
-			dir_rec = (struct hifs_dir_entry *)(bh->b_data);
-
-			for (j = 0; j < sb->s_blocksize; j += sizeof(*dir_rec)) {
-				/* We mark empty/free inodes */
-				if (dir_rec->inode_nr == 0xdeeddeed)
-					break;
-				dir_emit(ctx, dir_rec->name, dir_rec->name_len,
-					dir_rec->inode_nr, DT_UNKNOWN);
-				filp->f_pos += sizeof(*dir_rec);
-				ctx->pos += sizeof(*dir_rec);
-				dir_rec++;
-			}
-
-			/* Move to another block */
-			blk++;
-			bforget(bh);
-		}
-	}
-
-	return 0;
+            if (ctx->pos >= block_pos + (loff_t)sb->s_blocksize)
+                continue;
+            if (hifs_fetch_block(sb, blk) < 0)
+                return -EIO;
+            bh = sb_bread(sb, blk);
+            if (!bh)
+                return -EIO;
+            j = (ctx->pos - block_pos) / sizeof(struct hifs_dir_entry);
+            for (; j < slots; ++j) {
+                const struct hifs_dir_entry *entry =
+                    (const struct hifs_dir_entry *)bh->b_data + j;
+                ctx->pos = block_pos + j * sizeof(*entry);
+                if (entry->inode_nr != HIFS_EMPTY_ENTRY) {
+                    if (!entry->name_len || entry->name_len > sizeof(entry->name)) {
+                        brelse(bh);
+                        return -EUCLEAN;
+                    }
+                    if (!dir_emit(ctx, entry->name, entry->name_len,
+                                  entry->inode_nr, DT_UNKNOWN)) {
+                        brelse(bh);
+                        return 0;
+                    }
+                }
+                ctx->pos += sizeof(*entry);
+            }
+            ctx->pos = block_pos + sb->s_blocksize;
+            brelse(bh);
+        }
+    }
+    return 0;
 }

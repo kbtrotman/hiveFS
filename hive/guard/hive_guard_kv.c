@@ -20,6 +20,8 @@
 #include <stdlib.h>
 #include <endian.h>
 #include <rocksdb/c.h>
+#include <errno.h>
+#include <pthread.h>
 
 #include "hive_guard_kv.h"
 #include "hive_guard_erasure_code.h"
@@ -574,6 +576,86 @@ static void make_estripe_data_key(uint64_t estripe_id,
 	key_out[1] = 'd';
 	memcpy(&key_out[2], &estripe_id, sizeof(estripe_id));
 	*key_len_out = 2 + sizeof(estripe_id);
+}
+
+/* Each stable storage-node ID owns a 32-bit fragment-handle namespace.
+ * Reserve the counter durably before exposing the ID to any network write.
+ * These numeric handles are not content hashes or placement IDs. */
+int hg_kv_alloc_estripe_id(uint32_t node_id, uint64_t *out)
+{
+    static pthread_mutex_t allocation_lock = PTHREAD_MUTEX_INITIALIZER;
+    if (!node_id || !out)
+        return -EINVAL;
+    *out = 0;
+    pthread_mutex_lock(&allocation_lock);
+    int rc = -EIO;
+    if (!g_db)
+        goto unlock;
+
+    char key[2 + sizeof(uint32_t)] = {'e', 'a'};
+    uint32_t node_le = htole32(node_id);
+    memcpy(key + 2, &node_le, sizeof(node_le));
+    rocksdb_readoptions_t *ropt = rocksdb_readoptions_create();
+    rocksdb_writeoptions_t *wopt = rocksdb_writeoptions_create();
+    rocksdb_writeoptions_set_sync(wopt, 1);
+    char *err = NULL;
+    size_t len = 0;
+    char *value = rocksdb_get(g_db, ropt, key, sizeof(key), &len, &err);
+    uint32_t counter = 0;
+    if (err || (value && len != sizeof(counter))) {
+        rocksdb_free(value);
+        goto cleanup;
+    }
+    if (value) {
+        memcpy(&counter, value, sizeof(counter));
+        counter = le32toh(counter);
+    }
+    rocksdb_free(value);
+
+    uint64_t id;
+    for (;;) {
+        if (counter == UINT32_MAX) {
+            rc = -EOVERFLOW;
+            goto cleanup;
+        }
+        id = ((uint64_t)node_id << 32) | ++counter;
+        /* Avoid pre-existing handles when upgrading an older database. */
+        char old_key[2 + sizeof(uint64_t)];
+        size_t old_key_len;
+        make_estripe_data_key(id, old_key, &old_key_len);
+        value = rocksdb_get(g_db, ropt, old_key, old_key_len, &len, &err);
+        bool exists = value != NULL;
+        rocksdb_free(value);
+        if (err)
+            goto cleanup;
+        if (exists)
+            continue;
+        make_estripe_key(id, old_key, &old_key_len);
+        value = rocksdb_get(g_db, ropt, old_key, old_key_len, &len, &err);
+        exists = value != NULL;
+        rocksdb_free(value);
+        if (err)
+            goto cleanup;
+        if (!exists)
+            break;
+    }
+    counter = htole32(counter);
+    rocksdb_put(g_db, wopt, key, sizeof(key),
+                (const char *)&counter, sizeof(counter), &err);
+    if (!err) {
+        *out = id;
+        rc = 0;
+    }
+cleanup:
+    if (err) {
+        fprintf(stderr, "hg_kv_alloc_estripe_id: %s\n", err);
+        rocksdb_free(err);
+    }
+    rocksdb_readoptions_destroy(ropt);
+    rocksdb_writeoptions_destroy(wopt);
+unlock:
+    pthread_mutex_unlock(&allocation_lock);
+    return rc;
 }
 
 static void make_vif_key(uint64_t volume_id,

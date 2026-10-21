@@ -1,0 +1,11 @@
+
+# Private build dependencies and Kbuild outputs
+/.tools/
+*.o
+*.ko
+*.mod
+*.mod.c
+.*.cmd
+.*.d
+/Module.symvers
+/modules.order

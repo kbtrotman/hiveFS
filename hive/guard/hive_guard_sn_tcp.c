@@ -1326,24 +1326,38 @@ void hifs_sn_tcp_stop(void)
 	}
 }
 
-static int connect_to_target(uint16_t port)
+static int connect_to_target(uint32_t node_id)
 {
-	const char *host = getenv("HIFS_STRIPE_TARGET_HOST");
-	if (!host || !*host)
-		host = "127.0.0.1";
-
-	uint16_t target_port = port;
-	const char *port_env = getenv("HIFS_STRIPE_TARGET_PORT");
-	if (port_env && *port_env) {
-		char *endptr = NULL;
-		long val = strtol(port_env, &endptr, 10);
-		if (!endptr || *endptr == '\0') {
-			if (val > 0 && val <= 0xFFFF)
-				target_port = (uint16_t)val;
-		}
-	}
-
-	return connect_to_host_port(host, target_port);
+    char node_host[256];
+    const char *host = getenv("HIFS_STRIPE_TARGET_HOST");
+    uint16_t target_port = HIFS_STRIPE_TCP_DEFAULT_PORT;
+    if (!host || !*host) {
+        size_t count = 0;
+        const struct hive_storage_node *nodes = hifs_get_storage_nodes(&count);
+        if ((!nodes || !count) && hifs_load_storage_nodes())
+            nodes = hifs_get_storage_nodes(&count);
+        const struct hive_storage_node *target = NULL;
+        for (size_t i = 0; nodes && i < count; ++i) {
+            if (nodes[i].id == node_id) {
+                target = &nodes[i];
+                break;
+            }
+        }
+        if (!hifs_storage_node_endpoint(target, node_host, sizeof(node_host), &target_port))
+            return -1;
+        host = node_host;
+    }
+    /* Preserve explicit development/test endpoint overrides. */
+    const char *port_env = getenv("HIFS_STRIPE_TARGET_PORT");
+    if (port_env && *port_env) {
+        char *endptr;
+        errno = 0;
+        unsigned long val = strtoul(port_env, &endptr, 10);
+        if (errno || endptr == port_env || *endptr || !val || val > UINT16_MAX)
+            return -1;
+        target_port = (uint16_t)val;
+    }
+    return connect_to_host_port(host, target_port);
 }
 
 int hifs_sn_tcp_send(uint32_t storage_node_id,
@@ -1355,7 +1369,7 @@ int hifs_sn_tcp_send(uint32_t storage_node_id,
 	if (!data || len == 0)
 		return -1;
 
-	int fd = connect_to_target(sn_port);
+	int fd = connect_to_target(storage_node_id);
 	if (fd < 0)
 		return -1;
 
