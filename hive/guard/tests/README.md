@@ -1,3 +1,43 @@
+# Atomic metadata transaction tests (Stage 0, Commit 3)
+
+```sh
+make -C hive/guard test-metadata-txn
+SANITIZE=1 bash hive/guard/tests/run_metadata_txn_tests.sh
+```
+
+Tests compile the production transaction engine and existing KV implementation,
+using real RocksDB databases in isolated `/tmp` directories. Coverage includes
+multi-key put/delete/mixed batches, read-your-writes, existence/absence/value/
+generation checks, failed inode/dentry pairs, ordered preconditions, concurrent
+applications, reference/counter replay safety, u64 reservation overflow, immutable
+counter policies, idempotent results across reopen, request-ID reuse conflicts,
+duplicate/stale/invalid positions and non-consecutive log indices.
+
+Write fault injection wraps only the C write boundary: one case returns an error
+before invoking real RocksDB, another returns an error after actual synchronous
+persistence. Both require database reopen and durable-result verification before
+retry. Separate fork/exec children receive SIGKILL immediately before the write or
+after persistence, before acknowledgment. Database recovery verifies namespace
+pairs, counters, request results and applied position survive together. Concurrent
+RocksDB snapshot readers assert that metadata pairs never appear half-applied.
+
+Additional tests cover populated legacy-store refusal without migration, legacy
+record-byte preservation, blocked legacy metadata writers on managed stores,
+unchanged local fragment storage, nested/wrong-thread calls, binary identity-key
+boundaries, maximum result sizes, abort/error paths, malformed/truncated/future
+control records, missing/orphan receipts and head-position mismatches. Faulted
+recovery must not write or reset existing records. The runner has a 120-second
+execution timeout and removes all temporary data. GNU timeout is required.
+Three additional fixtures apply the same command/retry under each HIVEFS_MODE
+value and compare every resulting metadata/control key and value byte-for-byte.
+This verifies the mode-independent engine, not daemon startup or consensus.
+
+ASan/UBSan builds use `-O0` with strict warnings; LeakSanitizer requires a host
+without ptrace restrictions. No Raft cluster or simulated consensus is used.
+These tests prove local persistence behavior only. Daemon startup remains blocked.
+See [METADATA_TRANSACTIONS.md](../METADATA_TRANSACTIONS.md) for the API, wire
+layouts, concurrency contract and recovery requirements.
+
 # Raft command tests (Stage 0, Commit 2)
 
 ```sh

@@ -103,9 +103,12 @@ $(MAIN): $(LINK_OBJS)
 clean:
 	rm -f $(OBJS) $(MAIN)
 
-.PHONY: test-config test-raft-codec
+.PHONY: test-config test-raft-codec test-metadata-txn
 test-config: $(MAIN)
 	HIVE_GUARD_BINARY="$(CURDIR)/$(MAIN)" bash tests/run_config_tests.sh
 
 test-raft-codec:
 	bash tests/run_raft_codec_tests.sh
+
+test-metadata-txn:
+	bash tests/run_metadata_txn_tests.sh

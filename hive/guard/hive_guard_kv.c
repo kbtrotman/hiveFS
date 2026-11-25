@@ -24,10 +24,49 @@
 #include <pthread.h>
 
 #include "hive_guard_kv.h"
+#include "hive_guard_kv_internal.h"
 #include "hive_guard_erasure_code.h"
 #include "hive_guard_stats.h"
 
 static rocksdb_t *g_db = NULL;
+static pthread_mutex_t metadata_mutex = PTHREAD_MUTEX_INITIALIZER;
+static enum hg_kv_metadata_state metadata_state = HG_KV_META_LEGACY;
+static _Thread_local bool metadata_owned;
+
+rocksdb_t *hg_kv_metadata_lock(void)
+{
+    pthread_mutex_lock(&metadata_mutex);
+    metadata_owned = true;
+    return g_db;
+}
+
+void hg_kv_metadata_unlock(void) { metadata_owned = false; pthread_mutex_unlock(&metadata_mutex); }
+bool hg_kv_metadata_owned(void) { return metadata_owned; }
+enum hg_kv_metadata_state hg_kv_metadata_state(void) { return metadata_state; }
+void hg_kv_metadata_set_state(enum hg_kv_metadata_state state) { metadata_state = state; }
+
+/* Existing writers retain their old record encodings. Once the transactional
+ * engine owns the store they fail closed; routing them through FSM transactions
+ * remains Commit 6. Local ed/ea writes use disjoint keys and remain unchanged. */
+static int hg_kv_legacy_commit(rocksdb_writeoptions_t *options, rocksdb_writebatch_t *batch)
+{
+    if (hg_kv_metadata_owned()) return -EROFS;
+    rocksdb_t *db = hg_kv_metadata_lock();
+    int rc = 0;
+    if (!db) rc = -ENODEV;
+    else if (metadata_state != HG_KV_META_LEGACY) rc = -EROFS;
+    else {
+        char *error = NULL;
+        rocksdb_write(db, options, batch, &error);
+        if (error) {
+            fprintf(stderr, "legacy metadata write: %s\n", error);
+            rocksdb_free(error);
+            rc = -EIO;
+        }
+    }
+    hg_kv_metadata_unlock();
+    return rc;
+}
 
 #define HG_KV_OBJ_KEY_LEN      (2u + HIFS_META_OBJECT_ID_SIZE)
 #define HG_KV_VP_KEY_LEN       (2u + sizeof(uint64_t))
@@ -116,44 +155,39 @@ static size_t hg_kv_make_mb_key(uint64_t volume_id,
     return (size_t)(cursor - key_out);
 }
 
-static int hg_kv_put_value(const char *key,
-                           size_t key_len,
-                           const void *value,
-                           size_t value_len)
+static int hg_kv_put_value(const char *key, size_t key_len,
+                           const void *value, size_t value_len)
 {
-    if (!g_db || !key || !value || key_len == 0 || value_len == 0) {
-        return -1;
+    if (!key || !value || !key_len || !value_len) return -EINVAL;
+    rocksdb_writebatch_t *batch = rocksdb_writebatch_create();
+    rocksdb_writeoptions_t *options = rocksdb_writeoptions_create();
+    if (!batch || !options) {
+        if (batch) rocksdb_writebatch_destroy(batch);
+        if (options) rocksdb_writeoptions_destroy(options);
+        return -ENOMEM;
     }
-    char *err = NULL;
-    rocksdb_writeoptions_t *wopt = rocksdb_writeoptions_create();
-    rocksdb_put(g_db, wopt,
-                key, key_len,
-                (const char *)value, value_len,
-                &err);
-    rocksdb_writeoptions_destroy(wopt);
-    if (err != NULL) {
-        fprintf(stderr, "rocksdb_put error: %s\n", err);
-        free(err);
-        return -1;
-    }
-    return 0;
+    rocksdb_writebatch_put(batch, key, key_len, value, value_len);
+    int rc = hg_kv_legacy_commit(options, batch);
+    rocksdb_writeoptions_destroy(options);
+    rocksdb_writebatch_destroy(batch);
+    return rc;
 }
 
 static int hg_kv_delete_key(const char *key, size_t key_len)
 {
-    if (!g_db || !key || key_len == 0) {
-        return -1;
+    if (!key || !key_len) return -EINVAL;
+    rocksdb_writebatch_t *batch = rocksdb_writebatch_create();
+    rocksdb_writeoptions_t *options = rocksdb_writeoptions_create();
+    if (!batch || !options) {
+        if (batch) rocksdb_writebatch_destroy(batch);
+        if (options) rocksdb_writeoptions_destroy(options);
+        return -ENOMEM;
     }
-    char *err = NULL;
-    rocksdb_writeoptions_t *wopt = rocksdb_writeoptions_create();
-    rocksdb_delete(g_db, wopt, key, key_len, &err);
-    rocksdb_writeoptions_destroy(wopt);
-    if (err != NULL) {
-        fprintf(stderr, "rocksdb_delete error: %s\n", err);
-        free(err);
-        return -1;
-    }
-    return 0;
+    rocksdb_writebatch_delete(batch, key, key_len);
+    int rc = hg_kv_legacy_commit(options, batch);
+    rocksdb_writeoptions_destroy(options);
+    rocksdb_writebatch_destroy(batch);
+    return rc;
 }
 
 static int hg_kv_get_value(const char *key,
@@ -485,19 +519,12 @@ int hg_kv_put_block_metadata_batch(const struct hifs_meta_block_record *records,
                                sizeof(*rec));
     }
 
-    char *err = NULL;
-    rocksdb_writeoptions_t *wopt = rocksdb_writeoptions_create();
-    rocksdb_write(g_db, wopt, wb, &err);
-    rocksdb_writeoptions_destroy(wopt);
+    rocksdb_writeoptions_t *options = rocksdb_writeoptions_create();
+    if (!options) { rocksdb_writebatch_destroy(wb); return -ENOMEM; }
+    int rc = hg_kv_legacy_commit(options, wb);
+    rocksdb_writeoptions_destroy(options);
     rocksdb_writebatch_destroy(wb);
-
-    if (err != NULL) {
-        fprintf(stderr, "hg_kv_put_block_metadata_batch: rocksdb_write error: %s\n", err);
-        free(err);
-        return -1;
-    }
-
-    return 0;
+    return rc;
 }
 
 int hg_kv_get_raw(const char *key, size_t key_len,
@@ -508,29 +535,72 @@ int hg_kv_get_raw(const char *key, size_t key_len,
 
 int hg_kv_init(const char *path)
 {
-    if (g_db) return 0;
-
-    char *err = NULL;
-    rocksdb_options_t *opts = rocksdb_options_create();
-    rocksdb_options_set_create_if_missing(opts, 1);
-
-    g_db = rocksdb_open(opts, path, &err);
-    rocksdb_options_destroy(opts);
-
-    if (err != NULL) {
-        fprintf(stderr, "rocksdb_open error: %s\n", err);
-        free(err);
-        return -1;
+    if (!path || !*path) return -EINVAL;
+    if (hg_kv_metadata_owned()) return -EDEADLK;
+    hg_kv_metadata_lock();
+    if (g_db) { hg_kv_metadata_unlock(); return 0; }
+    char *error = NULL;
+    rocksdb_options_t *options = rocksdb_options_create();
+    if (!options) { hg_kv_metadata_unlock(); return -ENOMEM; }
+    rocksdb_options_set_create_if_missing(options, 1);
+    g_db = rocksdb_open(options, path, &error);
+    rocksdb_options_destroy(options);
+    if (error || !g_db) {
+        fprintf(stderr, "rocksdb_open: %s\n", error ? error : "no database handle");
+        rocksdb_free(error);
+        if (g_db) rocksdb_close(g_db);
+        g_db = NULL;
+        hg_kv_metadata_unlock();
+        return -EIO;
     }
+    metadata_state = HG_KV_META_LEGACY;
+    /* Recognition is read-only, including unknown future control versions.
+     * No managed store can briefly accept legacy writes before store_open. */
+    rocksdb_readoptions_t *read = rocksdb_readoptions_create();
+    if (!read) {
+        rocksdb_close(g_db); g_db = NULL;
+        hg_kv_metadata_unlock();
+        return -ENOMEM;
+    }
+    rocksdb_iterator_t *it = rocksdb_create_iterator(g_db, read);
+    if (!it) {
+        rocksdb_readoptions_destroy(read); rocksdb_close(g_db); g_db = NULL;
+        hg_kv_metadata_unlock();
+        return -ENOMEM;
+    }
+    rocksdb_iter_seek(it, HG_META_CONTROL_PREFIX, HG_META_CONTROL_PREFIX_SIZE);
+    if (rocksdb_iter_valid(it)) {
+        size_t length;
+        const char *key = rocksdb_iter_key(it, &length);
+        if (length >= HG_META_CONTROL_PREFIX_SIZE &&
+            !memcmp(key, HG_META_CONTROL_PREFIX, HG_META_CONTROL_PREFIX_SIZE))
+            metadata_state = HG_KV_META_NEEDS_OPEN;
+    }
+    rocksdb_iter_get_error(it, &error);
+    rocksdb_iter_destroy(it);
+    rocksdb_readoptions_destroy(read);
+    if (error) {
+        fprintf(stderr, "metadata ownership detection: %s\n", error);
+        rocksdb_free(error);
+        rocksdb_close(g_db); g_db = NULL;
+        hg_kv_metadata_unlock();
+        return -EIO;
+    }
+    hg_kv_metadata_unlock();
     return 0;
 }
 
 void hg_kv_shutdown(void)
 {
-    if (g_db) {
-        rocksdb_close(g_db);
-        g_db = NULL;
+    if (hg_kv_metadata_owned()) {
+        fprintf(stderr, "cannot close RocksDB from inside an active metadata transaction\n");
+        return;
     }
+    hg_kv_metadata_lock();
+    if (g_db) rocksdb_close(g_db);
+    g_db = NULL;
+    metadata_state = HG_KV_META_LEGACY;
+    hg_kv_metadata_unlock();
 }
 
 /* Key builder for h2s: [ 'h','2', algo, hash[32] ] */
@@ -687,22 +757,7 @@ int hg_kv_put_h2s(uint8_t hash_algo,
     size_t klen = 0;
     make_h2s_key(hash_algo, hash, key, &klen);
 
-    char *err = NULL;
-    rocksdb_writeoptions_t *wopt = rocksdb_writeoptions_create();
-
-    rocksdb_put(g_db, wopt,
-                key, klen,
-                (const char *)e, sizeof(*e),
-                &err);
-
-    rocksdb_writeoptions_destroy(wopt);
-
-    if (err != NULL) {
-        fprintf(stderr, "rocksdb_put error: %s\n", err);
-        free(err);
-        return -1;
-    }
-    return 0;
+    return hg_kv_put_value(key, klen, e, sizeof(*e));
 }
 
 int hg_kv_get_h2s(uint8_t hash_algo,
@@ -979,17 +1034,12 @@ int hg_kv_apply_put_block(const struct RaftPutBlock *cmd)
 	}
 
 
-	char *err = NULL;
-	rocksdb_writeoptions_t *wopt = rocksdb_writeoptions_create();
-	rocksdb_write(g_db, wopt, wb, &err);
-	rocksdb_writeoptions_destroy(wopt);
-	rocksdb_writebatch_destroy(wb);
-
-	if (err != NULL) {
-		fprintf(stderr, "hg_kv_apply_put_block: rocksdb_write error: %s\n", err);
-		free(err);
-		return -1;
-	}
+    rocksdb_writeoptions_t *options = rocksdb_writeoptions_create();
+    if (!options) { rocksdb_writebatch_destroy(wb); return -ENOMEM; }
+    int rc = hg_kv_legacy_commit(options, wb);
+    rocksdb_writeoptions_destroy(options);
+    rocksdb_writebatch_destroy(wb);
+    if (rc) return rc;
 
 	uint64_t t1 = hg_now_ns();
 	atomic_fetch_add(&g_stats.kv_rocksdb_writes, 1);
@@ -1010,32 +1060,10 @@ bool hifs_volume_inode_fp_replace(uint64_t volume_id,
 	size_t key_len = 0;
 	make_vif_key(volume_id, inode_id, fp_index, key, &key_len);
 
-	char *err = NULL;
-	rocksdb_writeoptions_t *wopt = rocksdb_writeoptions_create();
-	bool do_delete = (!fp) ||
-			 ((fp->block_no == 0) && (fp->hash_algo == 0));
-
-	if (do_delete) {
-		rocksdb_delete(g_db, wopt, key, key_len, &err);
-	} else {
-		rocksdb_put(g_db, wopt,
-			    key, key_len,
-			    (const char *)fp, sizeof(*fp),
-			    &err);
-	}
-
-	rocksdb_writeoptions_destroy(wopt);
-
-	if (err != NULL) {
-		fprintf(stderr,
-			"hifs_volume_inode_fp_replace: rocksdb_%s error: %s\n",
-			do_delete ? "delete" : "put",
-			err);
-		free(err);
-		return false;
-	}
-
-	return true;
+    bool do_delete = (!fp) || ((fp->block_no == 0) && (fp->hash_algo == 0));
+    int rc = do_delete ? hg_kv_delete_key(key, key_len) :
+                        hg_kv_put_value(key, key_len, fp, sizeof(*fp));
+    return rc == 0;
 }
 
 bool hifs_volume_inode_fp_sync(uint64_t volume_id,
@@ -1065,35 +1093,37 @@ bool hifs_volume_inode_fp_sync(uint64_t volume_id,
 	return true;
 }
 
- long long get_next_auto_increment_id(rocksdb_t* db, rocksdb_readoptions_t* ropts, rocksdb_writeoptions_t* wopts) {
-    char* err = NULL;
-    size_t len;
-    char* counter_str = rocksdb_get(db, ropts, "next_id_counter", strlen("next_id_counter"), &len, &err);
-
-    long long current_id = 0;
-    if (err == NULL && counter_str != NULL) {
-        current_id = atoll(counter_str);
-        free(counter_str);
-    } else if (err != NULL) {
-        fprintf(stderr, "Error reading counter: %s\n", err);
-        rocksdb_free(err);
-        return -1; // Indicate error
+long long get_next_auto_increment_id(rocksdb_t *db, rocksdb_readoptions_t *read,
+                                     rocksdb_writeoptions_t *options)
+{
+    if (hg_kv_metadata_owned()) return -1;
+    rocksdb_t *current = hg_kv_metadata_lock();
+    if (!current || db != current || metadata_state != HG_KV_META_LEGACY) {
+        hg_kv_metadata_unlock();
+        return -1;
     }
-
-    long long next_id = current_id + 1;
-
-    // Convert next_id to string for storage
-    char next_id_buf[32];
-    sprintf(next_id_buf, "%lld", next_id);
-
-    // Atomically update the counter
-    err = NULL;
-    rocksdb_put(db, wopts, "next_id_counter", strlen("next_id_counter"), next_id_buf, strlen(next_id_buf), &err);
-    if (err != NULL) {
-        fprintf(stderr, "Error updating counter: %s\n", err);
-        rocksdb_free(err);
-        return -1; // Indicate error
+    char *error = NULL;
+    size_t length;
+    char *value = rocksdb_get(db, read, "next_id_counter", 15, &length, &error);
+    long long last = 0;
+    if (error) { rocksdb_free(error); rocksdb_free(value); hg_kv_metadata_unlock(); return -1; }
+    if (value) {
+        char number[32];
+        if (!length || length >= sizeof(number)) { rocksdb_free(value); hg_kv_metadata_unlock(); return -1; }
+        memcpy(number, value, length); number[length] = 0;
+        char *end = NULL;
+        errno = 0;
+        last = strtoll(number, &end, 10);
+        if (errno || end != number + length || last < 0 || last == LLONG_MAX) {
+            rocksdb_free(value); hg_kv_metadata_unlock(); return -1;
+        }
+        rocksdb_free(value);
     }
-
-    return next_id;
+    char encoded[32];
+    int size = snprintf(encoded, sizeof(encoded), "%lld", last + 1);
+    rocksdb_put(db, options, "next_id_counter", 15, encoded, (size_t)size, &error);
+    int failed = error != NULL;
+    rocksdb_free(error);
+    hg_kv_metadata_unlock();
+    return failed ? -1 : last + 1;
 }
