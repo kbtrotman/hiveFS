@@ -1,3 +1,39 @@
+# Raft command tests (Stage 0, Commit 2)
+
+```sh
+make -C hive/guard test-raft-codec
+SANITIZE=1 bash hive/guard/tests/run_raft_codec_tests.sh
+```
+
+The suite compiles the production codec and production dispatch with strict
+warnings, exercises all 33 opcodes, every truncated prefix, an independent golden
+vector, integer boundaries, malformed text/name lengths, algorithm/enum rejection,
+unknown versions/opcodes, unversioned opcode 9, deterministic re-encoding and
+11,600 deterministic fuzz/mutation cases. A callback counter proves decode
+failures never dispatch or publish output. Reintroducing the duplicate opcode in
+isolated copies of the actual production header/codec must fail compilation.
+
+Production-switch tests use backend sentinels to count routing and inject errors;
+they test 14 existing handlers, rejection of 19 unfinished operations, explicit
+directory-field conversion, and propagation of KV/SQL errors. They do not start
+Raft or mock a successful consensus commit. A separate real RocksDB fixture uses
+the unchanged KV API and verifies a legacy inode key and native record (including
+reserved bytes) remain unchanged after all codec operations and close/reopen.
+
+All 33 message vectors must also match with normal and packed native layouts.
+The sanitizer runner instruments codec, dispatch, compatibility and alternate
+layout checks with ASan/UBSan. It requires a host where LeakSanitizer can run;
+tracing/ptrace sandboxes may prevent its exit-time inspection. All binaries,
+negative-compile copies and test databases live in isolated temporary directories.
+No existing database or multi-node cluster is required.
+
+Sanitizer builds use `-O0`: GCC 13's optimized FORTIFY=3 sanitizer combination
+reports a spurious null-format diagnostic in the existing shared variadic logger.
+The ordinary suite uses `-O1`; both retain `-Werror` and strict fallthrough checks.
+
+See [RAFT_COMMAND_FORMAT.md](../RAFT_COMMAND_FORMAT.md) for exact schemas and
+compatibility restrictions. Daemon startup remains blocked.
+
 # Configuration tests (Stage 0, Commit 1)
 
 ```sh

@@ -28,14 +28,13 @@
 #include "../common/hive_common.h"
 #include "hive_guard_erasure_code.h"
 #include "hive_guard_raft.h"
+#include "hive_guard_raft_codec.h"
 #include "hive_guard_sql.h"
 #include "hive_guard_kv.h"
 #include "hive_guard.h"
 #include "hive_guard_auth.h"
 #include "hive_guard_leasing.h"
 #include "hive_guard_sn_tcp.h"
-
-struct uv_raft;
 
 struct raft_thread_ctx {
     struct hg_raft_config cfg;
@@ -51,6 +50,7 @@ static pthread_mutex_t      g_state_mu = PTHREAD_MUTEX_INITIALIZER;
 static int                  g_is_leader = 0;
 static int                  g_should_stop = 0;
 static pthread_mutex_t      g_log_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t      g_apply_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t       g_log_cv = PTHREAD_COND_INITIALIZER;
 
 struct raft_log_state {
@@ -554,57 +554,16 @@ static void hg_raft_copy_str(char *dst, size_t len, const char *src)
     dst[copy_len] = '\0';
 }
 
-static const char *hg_raft_op_name(uint8_t op_type)
-{
-    switch (op_type) {
-    case HG_OP_PUT_BLOCK: return "HG_OP_PUT_BLOCK";
-    case HG_OP_PUT_INODE: return "HG_OP_PUT_INODE";
-    case HG_OP_PUT_DIRENT: return "HG_OP_PUT_DIRENT";
-    case HG_OP_PUT_SETTING: return "HG_OP_PUT_SETTING";
-    case HG_OP_PUT_CLUSTER_CERT: return "HG_OP_PUT_CLUSTER_CERT";
-    case HG_OP_PUT_CLUSTER_AUDIT: return "HG_OP_PUT_CLUSTER_AUDIT";
-    case HG_OP_ATOMIC_INODE_UPDATE: return "HG_OP_ATOMIC_INODE_UPDATE";
-    case HG_OP_DELETE_BLOCK: return "HG_OP_DELETE_BLOCK";
-    case HG_OP_DELETE_INODE: return "HG_OP_DELETE_INODE/HG_OP_ATOMIC_RENAME";
-    case HG_OP_PUT_SESSION: return "HG_OP_PUT_SESSION";
-    case HG_OP_SESSION_CLEANUP: return "HG_OP_SESSION_CLEANUP";
-    case HG_OP_SET_NODE_FULL_SYNC: return "HG_OP_SET_NODE_FULL_SYNC";
-    case HG_OP_SET_NODE_TO_LEARNER: return "HG_OP_SET_NODE_TO_LEARNER";
-    case HG_OP_PUT_JOIN_NODE: return "HG_OP_PUT_JOIN_NODE";
-    case HG_OP_PUT_NODE_DOWN: return "HG_OP_PUT_NODE_DOWN";
-    case HG_OP_CLUSTER_NODE_UP: return "HG_OP_CLUSTER_NODE_UP";
-    case HG_OP_CLUSTER_FORCE_HEARTBEAT: return "HG_OP_CLUSTER_FORCE_HEARTBEAT";
-    case HG_OP_CLUSTER_DOWN: return "HG_OP_CLUSTER_DOWN";
-    case HG_OP_CLUSTER_UP: return "HG_OP_CLUSTER_UP";
-    case HG_OP_CLUSTER_INIT: return "HG_OP_CLUSTER_INIT";
-    case HG_OP_CLUSTER_NODE_FENCE: return "HG_OP_CLUSTER_NODE_FENCE";
-    case HG_OP_STORAGE_NODE_UPDATE: return "HG_OP_STORAGE_NODE_UPDATE";
-    case HG_OP_SNAPSHOT_MARK: return "HG_OP_SNAPSHOT_MARK";
-    case HG_OP_LEASE_MAKE: return "HG_OP_LEASE_MAKE";
-    case HG_OP_LEASE_RENEW: return "HG_OP_LEASE_RENEW";
-    case HG_OP_LEASE_RELEASE: return "HG_OP_LEASE_RELEASE";
-    case HG_OP_CACHE_CHECK: return "HG_OP_CACHE_CHECK";
-    case HG_OP_CACHE_CLEAR: return "HG_OP_CACHE_CLEAR";
-    case HG_OP_CACHE_EVICTION: return "HG_OP_CACHE_EVICTION";
-    case HG_OP_CACHE_PURGE: return "HG_OP_CACHE_PURGE";
-    case HG_OP_NEW_TOKEN: return "HG_OP_NEW_TOKEN";
-    case HG_OP_EXPIRE_TOKEN: return "HG_OP_EXPIRE_TOKEN";
-    default:
-        break;
-    }
-    return "HG_OP_UNKNOWN";
-}
-
 static int hg_raft_handle_unimplemented(const struct RaftCmd *cmd)
 {
     if (!cmd)
         return -EINVAL;
 
-    const char *name = hg_raft_op_name(cmd->op_type);
+    const char *name = hg_raft_opcode_name(cmd->op_type);
     hifs_warning("hive_guard_raft: unimplemented raft op %s (%u)",
-                 name,
+                 name ? name : "HG_OP_UNKNOWN",
                  (unsigned)cmd->op_type);
-    return -ENOSYS;
+    return -EOPNOTSUPP;
 }
 
 static void free_ctx(struct raft_thread_ctx *ctx)
@@ -724,82 +683,30 @@ bool hg_guard_local_can_write(void)
 }
 
 
-/* The serialization/commit helpers below are sketches for the future Raft
- * integration. They are kept here for reference. */
-static int __attribute__((unused))
-raft_put_block_serialize(const struct RaftPutBlock *cmd,
-                         uv_buf_t *out_buf)
+static int hg_raft_apply_decoded(const struct RaftCmd *cmd, uint64_t index,
+                                  void *context)
 {
-    if (!cmd || !out_buf) {
-        return -1;
-    }
-
-    struct RaftCmd rcmd = {0};
-    rcmd.op_type = HG_OP_PUT_BLOCK;
-    rcmd.u.block = *cmd;
-
-    out_buf->len = sizeof(struct RaftCmd);
-    out_buf->base = (char *)malloc(out_buf->len);
-    if (!out_buf->base) {
-        return -1;
-    }
-
-    memcpy(out_buf->base, &rcmd, out_buf->len);
-    return 0;
+    (void)context;
+    return hg_raft_apply_cmd(cmd, index);
 }
 
-static int __attribute__((unused))
-raft_put_inode_serialize(const struct RaftPutInode *cmd,
-                         uv_buf_t *out_buf)
+int hg_raft_apply_encoded(const void *data, size_t length, uint64_t log_index)
 {
-    if (!cmd || !out_buf) {
-        return -1;
-    }
-
-    struct RaftCmd rcmd = {0};
-    rcmd.op_type   = HG_OP_PUT_INODE;
-    rcmd.u.inode   = *cmd;
-
-    out_buf->len = sizeof(struct RaftCmd);
-    out_buf->base = (char *)malloc(out_buf->len);
-    if (!out_buf->base) {
-        return -1;
-    }
-
-    memcpy(out_buf->base, &rcmd, out_buf->len);
-    return 0;
+    return hg_raft_command_dispatch(data, length, log_index, hg_raft_apply_decoded, NULL);
 }
 
-static int raft_put_deserialize(struct RaftCmd *cmd,
-                                const uv_buf_t *buf)
+bool hg_raft_opcode_has_handler(uint16_t opcode)
 {
-    if (!cmd || !buf) {
-        return -1;
+    switch (opcode) {
+    case HG_OP_PUT_BLOCK: case HG_OP_PUT_INODE: case HG_OP_PUT_DIRENT:
+    case HG_OP_PUT_SETTING: case HG_OP_PUT_SESSION: case HG_OP_SESSION_CLEANUP:
+    case HG_OP_PUT_JOIN_NODE: case HG_OP_STORAGE_NODE_UPDATE: case HG_OP_SNAPSHOT_MARK:
+    case HG_OP_LEASE_MAKE: case HG_OP_LEASE_RENEW: case HG_OP_LEASE_RELEASE:
+    case HG_OP_NEW_TOKEN: case HG_OP_EXPIRE_TOKEN:
+        return true;
+    default:
+        return false;
     }
-    if (buf->len != sizeof(struct RaftCmd)) {
-        return -1;
-    }
-    memcpy(cmd, buf->base, sizeof(struct RaftCmd));
-    return 0;
-}
-
-static int __attribute__((unused))
-hg_raft_apply_cb(struct uv_raft *raft,
-                 int type,
-                 const uv_buf_t *buf,
-                 uint64_t log_index)
-{
-    (void)raft;
-
-    if (type != RAFT_COMMAND || buf == NULL) {
-        return 0;
-    }
-
-    struct RaftCmd cmd;
-    if (raft_put_deserialize(&cmd, buf) != 0)
-        return 0;
-
-    return hg_raft_apply_cmd(&cmd, log_index);
 }
 
 static int hg_raft_apply_cmd(const struct RaftCmd *cmd, uint64_t log_index)
@@ -828,16 +735,11 @@ static int hg_raft_apply_cmd(const struct RaftCmd *cmd, uint64_t log_index)
     }
 
     case HG_OP_PUT_BLOCK: {
-        /* Apply-time is now the only place that mutates state for this entry.
-         * The heavy data-plane work below is still a placeholder and should
-         * eventually move behind deterministic metadata decisions. */
-        ///// THIS NEEDS TO BE CHANGED TO HANDLE STRIPE LOCATIONS ////
-        ///// BASED ON ERASURE CODING ////////////////////////////////
-        /////////////////////////////////////////////////////////////
-        ///// THE FOLLOWING IS A TEMPORARY PLACEHOLDER //////////////
-        /////// FOR TESTING PURPOSES ONLY //////////////////////////
-        hg_kv_apply_put_block(&cmd->u.block); /////TESTING ONLY/////
-        ////////////////////////////////////////////////////////////
+        /* Preserve the existing KV/SQL split until the transaction and routing
+         * stages. Both failures must propagate; these writes are not atomic. */
+        int rc = hg_kv_apply_put_block(&cmd->u.block);
+        if (rc != 0)
+            return rc;
         struct stripe_location locs[HIFS_EC_STRIPES];
         for (size_t i = 0; i < HIFS_EC_STRIPES; ++i) {
             locs[i].stripe_index = i;
@@ -847,30 +749,32 @@ static int hg_raft_apply_cmd(const struct RaftCmd *cmd, uint64_t log_index)
             locs[i].block_offset = cmd->u.block.ec_stripes[i].block_offset;
         }
 
-        // TODO:
-        //NO! This test is not actually right! It will just loop 6 times on every node
-        //and still write on every node. Need to figure out how raft keeps an index
-        // for the hosts in a cluster.
+        /* Existing node-dependent SQL projection; Stage 6 separates side effects
+         * from replicated metadata application. */
         if (locs[0].storage_node_id == storage_node_id) {
-            /* This is the driod we're looking for */
-
-            // Commented out for testing purposes only.
-            //hg_kv_apply_put_block(storage_node_id, &cmd->u.block); 
-
-            hifs_store_block_to_stripe_locations(cmd->u.block.volume_id,
+            if (!hifs_store_block_to_stripe_locations(cmd->u.block.volume_id,
                                             cmd->u.block.block_no,
                                             cmd->u.block.hash_algo,
                                             cmd->u.block.hash,
                                             locs,
-                                            HIFS_EC_STRIPES);
+                                            HIFS_EC_STRIPES))
+                return -EIO;
         }
-        
+
         return 0;
     }
     case HG_OP_PUT_DIRENT: {
         const struct RaftPutDirent *pd = &cmd->u.dirent;
-        if (!hifs_volume_dentry_store(pd->volume_id,
-                                      (const struct hifs_volume_dentry *)&pd->dirent))
+        /* These are different layouts. Promote the existing 32-bit cache
+         * references explicitly; this does not add the future identity model.
+         * The legacy command has no entry-type/flags/update-time fields. */
+        struct hifs_volume_dentry dentry = {0};
+        dentry.d_generational_epoch = pd->dirent.d_generational_epoch;
+        dentry.de_parent = pd->dirent.parent_inode;
+        dentry.de_inode = pd->dirent.inode_nr;
+        dentry.de_name_len = pd->dirent.name_len;
+        memcpy(dentry.de_name, pd->dirent.name, pd->dirent.name_len);
+        if (!hifs_volume_dentry_store(pd->volume_id, &dentry))
             return -EIO;
         return 0;
     }
@@ -878,14 +782,12 @@ static int hg_raft_apply_cmd(const struct RaftCmd *cmd, uint64_t log_index)
         return hg_guard_setting_store(&cmd->u.setting);
 
     case HG_OP_PUT_CLUSTER_CERT:
-
     case HG_OP_PUT_CLUSTER_AUDIT:
-
     case HG_OP_ATOMIC_INODE_UPDATE:
-
     case HG_OP_DELETE_BLOCK:
-
     case HG_OP_DELETE_INODE:
+    case HG_OP_ATOMIC_RENAME:
+        return hg_raft_handle_unimplemented(cmd);
 
     case HG_OP_PUT_SESSION:
         return hg_guard_session_store(&cmd->u.session_put);
@@ -893,10 +795,8 @@ static int hg_raft_apply_cmd(const struct RaftCmd *cmd, uint64_t log_index)
     case HG_OP_SESSION_CLEANUP:
         return hg_guard_session_cleanup(&cmd->u.session_cleanup);
 
-    case HG_OP_SET_NODE_FULL_SYNC: {
-        (void)cmd->u.node_full_sync;
-        return 0;
-    }
+    case HG_OP_SET_NODE_FULL_SYNC:
+        return hg_raft_handle_unimplemented(cmd);
 
     case HG_OP_PUT_JOIN_NODE: {
         const struct RaftJoinSec *src = &cmd->u.join_sec;
@@ -928,45 +828,29 @@ static int hg_raft_apply_cmd(const struct RaftCmd *cmd, uint64_t log_index)
         return hive_guard_apply_join_sec(&req);
     }
 
-    case HG_OP_PUT_NODE_DOWN: {
-        (void)cmd->u.node_down;
-        return 0;
-    }
+    case HG_OP_PUT_NODE_DOWN:
+        return hg_raft_handle_unimplemented(cmd);
 
-    case HG_OP_CLUSTER_NODE_UP: {
-        (void)cmd->u.cluster_node_up;
-        return 0;
-    }
+    case HG_OP_CLUSTER_NODE_UP:
+        return hg_raft_handle_unimplemented(cmd);
 
-    case HG_OP_CLUSTER_FORCE_HEARTBEAT: {
-        (void)cmd->u.cluster_force_heartbeat;
-        return 0;
-    }
+    case HG_OP_CLUSTER_FORCE_HEARTBEAT:
+        return hg_raft_handle_unimplemented(cmd);
 
-    case HG_OP_CLUSTER_DOWN: {
-        (void)cmd->u.cluster_down;
-        return 0;
-    }
+    case HG_OP_CLUSTER_DOWN:
+        return hg_raft_handle_unimplemented(cmd);
 
-    case HG_OP_CLUSTER_UP: {
-        (void)cmd->u.cluster_up;
-        return 0;
-    }
+    case HG_OP_CLUSTER_UP:
+        return hg_raft_handle_unimplemented(cmd);
 
-    case HG_OP_CLUSTER_INIT: {
-        (void)cmd->u.cluster_init;
-        return 0;
-    }
+    case HG_OP_CLUSTER_INIT:
+        return hg_raft_handle_unimplemented(cmd);
 
-    case HG_OP_CLUSTER_NODE_FENCE: {
-        (void)cmd->u.cluster_node_fence;
-        return 0;
-    }
+    case HG_OP_CLUSTER_NODE_FENCE:
+        return hg_raft_handle_unimplemented(cmd);
 
-    case HG_OP_SET_NODE_TO_LEARNER: {
-        (void)cmd->u.node_to_learner;
-        return 0;
-    }
+    case HG_OP_SET_NODE_TO_LEARNER:
+        return hg_raft_handle_unimplemented(cmd);
 
     case HG_OP_LEASE_MAKE:
         return hg_leasing_apply_lease_make(&cmd->u.lease);
@@ -996,12 +880,10 @@ static int hg_raft_apply_cmd(const struct RaftCmd *cmd, uint64_t log_index)
         return hg_guard_token_expire(&cmd->u.expire_token);
 
     case HG_OP_CACHE_CHECK:
-
     case HG_OP_CACHE_CLEAR:
-    
     case HG_OP_CACHE_EVICTION:
-
     case HG_OP_CACHE_PURGE:
+        return hg_raft_handle_unimplemented(cmd);
 
     case HG_OP_SNAPSHOT_MARK: {
         /* This still performs leader-style side effects during apply.
@@ -1059,8 +941,7 @@ static int hg_raft_apply_cmd(const struct RaftCmd *cmd, uint64_t log_index)
     case HG_OP_STORAGE_NODE_UPDATE: {
         const struct hive_guard_storage_update_cmd *su =
             &cmd->u.storage_update;
-        hive_guard_apply_storage_node_update(su);
-        return 0;
+        return hive_guard_apply_storage_node_update(su);
     }
 
     default:
@@ -1168,39 +1049,45 @@ static int raft_log_mark_committed_up_to(uint64_t idx)
     }
 }
 
+/* Temporary memory scaffold, unreachable from daemon startup. Commit 4 removes
+ * it. Even here, a decode/apply error must not consume an entry or advance its
+ * applied index. This mutex serializes the existing synchronous submitters. */
 static int raft_log_apply_ready_entries(void)
 {
+    pthread_mutex_lock(&g_apply_mu);
+    int rc = 0;
     for (;;) {
         struct RaftCmd entry;
-        uint64_t apply_idx = 0;
-
         pthread_mutex_lock(&g_log_mu);
         if (g_raft_log.applied_index >= g_raft_log.committed_index) {
             pthread_mutex_unlock(&g_log_mu);
-            return 0;
+            break;
         }
         if (g_raft_log.size == 0) {
             pthread_mutex_unlock(&g_log_mu);
-            return -EIO;
+            rc = -EIO;
+            break;
         }
-
         entry = g_raft_log.entries[g_raft_log.head];
-        g_raft_log.head++;
-        g_raft_log.size--;
-        g_raft_log.applied_index++;
-        apply_idx = g_raft_log.applied_index;
-        if (g_raft_log.size == 0)
-            g_raft_log.head = 0;
+        uint64_t index = g_raft_log.applied_index + 1;
         pthread_mutex_unlock(&g_log_mu);
 
-        uv_buf_t buf = {
-            .base = (char *)&entry,
-            .len = sizeof(entry),
-        };
-        int rc = hg_raft_apply_cb(NULL, RAFT_COMMAND, &buf, apply_idx);
-        if (rc != 0)
-            return rc;
+        uint8_t *bytes = NULL;
+        size_t length = 0;
+        rc = hg_raft_command_encode(&entry, &bytes, &length);
+        if (!rc) rc = hg_raft_apply_encoded(bytes, length, index);
+        free(bytes);
+        if (rc) break;
+
+        pthread_mutex_lock(&g_log_mu);
+        ++g_raft_log.head;
+        --g_raft_log.size;
+        g_raft_log.applied_index = index;
+        if (!g_raft_log.size) g_raft_log.head = 0;
+        pthread_mutex_unlock(&g_log_mu);
     }
+    pthread_mutex_unlock(&g_apply_mu);
+    return rc;
 }
 
 static int hg_raft_submit_entry_sync(const struct RaftCmd *entry, uint64_t *out_idx)
@@ -1208,8 +1095,13 @@ static int hg_raft_submit_entry_sync(const struct RaftCmd *entry, uint64_t *out_
     if (!entry)
         return -EINVAL;
 
+    int rc = hg_raft_command_validate(entry);
+    if (rc != 0)
+        return rc;
+    if (!hg_raft_opcode_has_handler(entry->op_type))
+        return -EOPNOTSUPP;
     uint64_t idx = 0;
-    int rc = raft_log_append_entry(entry, &idx);
+    rc = raft_log_append_entry(entry, &idx);
     if (rc != 0)
         return rc;
 
@@ -1333,6 +1225,7 @@ int hifs_raft_submit_snapshot_mark(uint64_t snap_id)
 
     struct RaftCmd entry = {0};
     entry.op_type = HG_OP_SNAPSHOT_MARK;
+    entry.u.snapshot.magic = SNAPSHOT_MAGIC;
     entry.u.snapshot.snap_id = snap_id;
     return hg_raft_submit_entry_sync(&entry, NULL);
 }

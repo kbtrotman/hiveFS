@@ -69,45 +69,13 @@ struct StripeId {
 };
 
 enum hg_op_type {
-    HG_OP_PUT_BLOCK = 1,
-    HG_OP_PUT_INODE = 2,
-    HG_OP_PUT_DIRENT = 3,
-    HG_OP_PUT_SETTING = 4,
-    HG_OP_PUT_CLUSTER_CERT = 5,
-    HG_OP_PUT_CLUSTER_AUDIT = 6,
-    HG_OP_ATOMIC_INODE_UPDATE = 7,
-    HG_OP_DELETE_BLOCK = 8,
-    HG_OP_DELETE_INODE = 9,
-    HG_OP_ATOMIC_RENAME = 9,
-    HG_OP_PUT_SESSION = 10,
-    HG_OP_SESSION_CLEANUP = 11,
-    HG_OP_SET_NODE_FULL_SYNC = 12,
-    HG_OP_SET_NODE_TO_LEARNER = 13,
-    HG_OP_PUT_JOIN_NODE = 14,
-    HG_OP_PUT_NODE_DOWN = 15,
-    HG_OP_CLUSTER_NODE_UP = 16,
-    HG_OP_CLUSTER_FORCE_HEARTBEAT = 17,
-    HG_OP_CLUSTER_DOWN = 18,
-    HG_OP_CLUSTER_UP = 19,
-    HG_OP_CLUSTER_INIT = 20,
-    HG_OP_CLUSTER_NODE_FENCE = 21,
-    HG_OP_STORAGE_NODE_UPDATE = 22,
-
-    HG_OP_SNAPSHOT_MARK = 30,
-    HG_OP_LEASE_MAKE = 31,
-    HG_OP_LEASE_RENEW = 32,
-    HG_OP_LEASE_RELEASE = 33,
-    HG_OP_CACHE_CHECK = 34,
-    HG_OP_CACHE_CLEAR = 35,
-    HG_OP_CACHE_EVICTION = 36,
-    HG_OP_CACHE_PURGE = 37,
-// Ops up to 50 are for cluster-specific data-plane
-// Ops in 50's are for GUI metadata updates
-    HG_OP_NEW_TOKEN = 50,
-    HG_OP_EXPIRE_TOKEN = 51,
-
-    /* later: other read/write routines, etc. */
+#define HG_RAFT_OPCODE(name, number) HG_OP_##name = number,
+#include "hive_guard_raft_opcodes.def"
+#undef HG_RAFT_OPCODE
 };
+
+_Static_assert(HG_OP_DELETE_INODE != HG_OP_ATOMIC_RENAME, "Raft opcodes must be unique");
+
 
 /* Raft metadata command for a deduped/EC block */
 struct RaftPutBlock {
@@ -431,6 +399,9 @@ bool hg_guard_setting_value_is_valid(const char *value);
  * The submit helpers below intentionally hide commit/apply so callers stop
  * treating commit callbacks as the only place where real work happens. */
 int hg_raft_submit_cmd_sync(const struct RaftCmd *cmd, uint64_t *out_index);
+/* Decode completely before selecting an existing handler. Not a commit API. */
+int hg_raft_apply_encoded(const void *data, size_t length, uint64_t log_index);
+bool hg_raft_opcode_has_handler(uint16_t opcode);
 uint64_t hg_raft_last_committed_index(void);
 uint64_t hg_raft_last_applied_index(void);
 int hifs_raft_submit_put_block(const struct RaftPutBlock *cmd);
