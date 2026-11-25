@@ -16,6 +16,7 @@
  */
 
 #include "hive_guard.h"
+#include "hive_guard_config.h"
 
 const char *g_snapshot_dir = HIVE_GUARD_SNAPSHOT_BASE_DIR;
 const char *g_mysqldump_path = "/usr/bin/mysqldump";
@@ -29,7 +30,28 @@ int hive_guard_server_main(void)
 
 int main(int argc, char **argv)
 {
-	(void)argc;
-	(void)argv;
-	return hive_guard_server_main();
+	struct hg_runtime_config config;
+	char error[512];
+	if (hg_runtime_config_resolve(argc, argv, &config, error, sizeof(error))) {
+		fprintf(stderr, "hive_guard: configuration rejected: %s\n", error);
+		return EXIT_FAILURE;
+	}
+	if (config.action == HG_CONFIG_HELP) {
+		hg_runtime_config_usage(stdout);
+		return EXIT_SUCCESS;
+	}
+	if (hg_runtime_config_install(&config)) {
+		fprintf(stderr, "hive_guard: cannot install startup configuration\n");
+		return EXIT_FAILURE;
+	}
+	hg_runtime_config_print(hg_runtime_config_get(), stdout);
+	if (config.action == HG_CONFIG_CHECK) {
+		puts("Configuration valid; no storage was opened or modified.");
+		return EXIT_SUCCESS;
+	}
+	/* Commit 4 replaces this gate with durable Raft recovery and readiness.
+	 * Never enter the existing in-memory commit path under a new mode. */
+	fprintf(stderr, "hive_guard: durable Raft startup is not yet integrated; "
+		"refusing to serve requests or open existing data. Use --check-config.\n");
+	return EXIT_FAILURE;
 }

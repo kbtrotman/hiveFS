@@ -21,6 +21,7 @@
 #include <unistd.h>
 
 #include "hive_bootstrap.h"
+#include "../common/hive_common_config.h"
 #include "hive_bootstrap_sock.h"
 #include "../common/hive_common_sql.h"
 #include <syslog.h>
@@ -111,64 +112,6 @@ static const char *find_json_key(const char *json, const char *key,
 	return strstr(json, needle);
 }
 
-static bool parse_json_string_value(const char *json, const char *key,
-				    char *out, size_t out_len)
-{
-	size_t needle_len = 0;
-	const char *p = find_json_key(json, key, &needle_len);
-
-	if (!p || !out || out_len == 0)
-		return false;
-	p += needle_len;
-	p = skip_ws(p);
-	if (*p != ':')
-		return false;
-	p = skip_ws(p + 1);
-	if (*p != '"')
-		return false;
-	++p;
-	const char *start = p;
-	while (*p && *p != '"')
-		++p;
-	size_t len = (size_t)(p - start);
-	if (len >= out_len)
-		len = out_len - 1;
-	memcpy(out, start, len);
-	out[len] = '\0';
-	return true;
-}
-
-static bool parse_json_u64_value(const char *json, const char *key,
-				 uint64_t *out)
-{
-	size_t needle_len = 0;
-	const char *p = find_json_key(json, key, &needle_len);
-
-	if (!p || !out)
-		return false;
-	p += needle_len;
-	p = skip_ws(p);
-	if (*p != ':')
-		return false;
-	p = skip_ws(p + 1);
-	if (strncmp(p, "true", 4) == 0) {
-		*out = 1;
-		return true;
-	}
-	if (strncmp(p, "false", 5) == 0) {
-		*out = 0;
-		return true;
-	}
-
-	errno = 0;
-	char *end = NULL;
-	unsigned long long v = strtoull(p, &end, 10);
-	if (p == end || errno == ERANGE)
-		return false;
-	*out = (uint64_t)v;
-	return true;
-}
-
 static bool equals_ignore_case(const char *lhs, const char *rhs)
 {
 	if (!lhs || !rhs)
@@ -180,38 +123,6 @@ static bool equals_ignore_case(const char *lhs, const char *rhs)
 		++rhs;
 	}
 	return *lhs == '\0' && *rhs == '\0';
-}
-
-static bool parse_json_boolish(const char *json, const char *key, bool *out)
-{
-	char buf[16];
-
-	if (!out)
-		return false;
-	if (parse_json_string_value(json, key, buf, sizeof(buf))) {
-		size_t len = strlen(buf);
-
-		for (size_t i = 0; i < len; ++i)
-			buf[i] = (char)tolower((unsigned char)buf[i]);
-		if (strcmp(buf, "yes") == 0 || strcmp(buf, "true") == 0 ||
-		    strcmp(buf, "ready") == 0 || strcmp(buf, "1") == 0) {
-			*out = true;
-			return true;
-		}
-		if (strcmp(buf, "no") == 0 || strcmp(buf, "false") == 0 ||
-		    strcmp(buf, "0") == 0 || strcmp(buf, "null") == 0 ||
-		    buf[0] == '\0') {
-			*out = false;
-			return true;
-		}
-	}
-	uint64_t num;
-
-	if (parse_json_u64_value(json, key, &num)) {
-		*out = (num != 0);
-		return true;
-	}
-	return false;
 }
 
 static bool replace_json_value(const char *key, const char *replacement,
@@ -339,116 +250,19 @@ bool hive_bootstrap_update_number_field(const char *key, uint64_t value)
 	return replace_json_value(key, buffer, false);
 }
 
-static void apply_node_config(const char *json)
-{
-	uint64_t val;
-	bool ready_flag;
-
-	if (parse_json_u64_value(json, "storage_node_id", &val))
-		hbc.storage_node_id = (unsigned int)val;
-	parse_json_string_value(json, "job_id",
-		hbc.job_id, sizeof(hbc.job_id));
-	if (parse_json_u64_value(json, "cluster_id", &val))
-		hbc.cluster_id = (unsigned int)val;
-	parse_json_string_value(json, "cluster_state",
-		hbc.cluster_state, sizeof(hbc.cluster_state));
-	parse_json_string_value(json, "database_state",
-		hbc.database_state, sizeof(hbc.database_state));
-	parse_json_string_value(json, "kv_state",
-		hbc.kv_state, sizeof(hbc.kv_state));		
-	parse_json_string_value(json, "cont1_state",
-		hbc.cont1_state, sizeof(hbc.cont1_state));
-	parse_json_string_value(json, "cont2_state",
-		hbc.cont2_state, sizeof(hbc.cont2_state));
-	if (parse_json_u64_value(json, "min_nodes_req", &val))
-		hbc.min_nodes_req = (unsigned int)val;
-	parse_json_string_value(json, "bootstrap_token",
-		hbc.bootstrap_token, sizeof(hbc.bootstrap_token));	
-	parse_json_string_value(json, "first_boot_ts",
-		hbc.first_boot_ts, sizeof(hbc.first_boot_ts));
-
-	parse_json_string_value(json, "storage_node_name",
-		hbc.storage_node_name, sizeof(hbc.storage_node_name));
-
-	parse_json_string_value(json, "storage_node_address",
-		hbc.storage_node_address, sizeof(hbc.storage_node_address));
-	parse_json_string_value(json, "storage_node_uid",
-		hbc.storage_node_uid, sizeof(hbc.storage_node_uid));
-	parse_json_string_value(json, "storage_node_cduid",
-		hbc.storage_node_cduid, sizeof(hbc.storage_node_cduid));
-	parse_json_string_value(json, "storage_node_serial",
-		hbc.storage_node_serial, sizeof(hbc.storage_node_serial));
-	if (parse_json_u64_value(json, "storage_node_guard_port", &val))
-		hbc.storage_node_guard_port = (uint16_t)val;
-	if (parse_json_u64_value(json, "storage_node_stripe_port", &val))
-		hbc.storage_node_stripe_port = (uint16_t)val;
-	if (parse_json_u64_value(json, "storage_node_last_heartbeat", &val))
-		hbc.storage_node_last_heartbeat = val;
-	if (parse_json_u64_value(json, "storage_node_fenced", &val))
-		hbc.storage_node_fenced = (uint8_t)val;
-	if (parse_json_u64_value(json, "storage_node_hive_version", &val))
-		hbc.storage_node_hive_version = (uint32_t)val;
-	if (parse_json_u64_value(json, "storage_node_hive_patch_level", &val))
-		hbc.storage_node_hive_patch_level = (uint32_t)val;
-	if (parse_json_u64_value(json, "storage_node_last_maintenance", &val))
-		hbc.storage_node_last_maintenance = val;
-	parse_json_string_value(json, "storage_node_maintenance_reason",
-		hbc.storage_node_maintenance_reason,
-		sizeof(hbc.storage_node_maintenance_reason));
-	if (parse_json_u64_value(json, "storage_node_maintenance_started_at", &val))
-		hbc.storage_node_maintenance_started_at = val;
-	if (parse_json_u64_value(json, "storage_node_maintenance_ended_at", &val))
-		hbc.storage_node_maintenance_ended_at = val;
-	if (parse_json_u64_value(json, "storage_node_date_added_to_cluster", &val))
-		hbc.storage_node_date_added_to_cluster = val;
-	if (parse_json_u64_value(json, "storage_node_storage_capacity_bytes", &val))
-		hbc.storage_node_storage_capacity_bytes = val;
-	if (parse_json_u64_value(json, "storage_node_storage_used_bytes", &val))
-		hbc.storage_node_storage_used_bytes = val;
-	if (parse_json_u64_value(json, "storage_node_storage_reserved_bytes", &val))
-		hbc.storage_node_storage_reserved_bytes = val;
-	if (parse_json_u64_value(json, "storage_node_storage_overhead_bytes", &val))
-		hbc.storage_node_storage_overhead_bytes = val;
-	if (parse_json_u64_value(json, "storage_node_client_connect_timeout_ms", &val))
-		hbc.storage_node_client_connect_timeout_ms = (uint32_t)val;
-	if (parse_json_u64_value(json, "storage_node_storage_node_connect_timeout_ms", &val))
-		hbc.storage_node_storage_node_connect_timeout_ms = (uint32_t)val;
-	if (parse_json_u64_value(json, "stage_of_config", &val))
-		hbc.stage_of_config = (uint32_t)val;
-	if (parse_json_u64_value(json, "num_of_attempts_this_stage", &val))
-		hbc.num_attempts_this_stage = (uint32_t)val;
-	if (parse_json_boolish(json, "ready_4_web_conf", &ready_flag))
-		hbc.ready_for_web_conf = ready_flag;
-}
-
 static bool load_node_config(void)
 {
-	struct stat st;
-	FILE *f;
-	char *buf;
-	size_t len, rd;
-
-	if (stat(HIVE_NODE_CONF_PATH, &st) != 0 || st.st_size <= 0)
-		return false;
-
-	len = (size_t)st.st_size;
-	buf = malloc(len + 1);
-	if (!buf)
-		return false;
-
-	f = fopen(HIVE_NODE_CONF_PATH, "r");
-	if (!f) {
-		free(buf);
+	struct hive_config_value *root = NULL;
+	char error[256];
+	if (hive_config_load(HIVE_NODE_CONF_PATH, &root, error, sizeof(error))) {
+		fprintf(stderr, "bootstrap: %s\n", error);
 		return false;
 	}
-
-	rd = fread(buf, 1, len, f);
-	fclose(f);
-	buf[rd] = '\0';
-
-	apply_node_config(buf);
-	free(buf);
-	return true;
+	int rc = hive_config_bootstrap_apply(root, &hbc, error, sizeof(error));
+	hive_config_free(root);
+	if (rc != 0)
+		fprintf(stderr, "bootstrap: %s\n", error);
+	return rc == 0;
 }
 
 static bool is_state_configured(const char *state)

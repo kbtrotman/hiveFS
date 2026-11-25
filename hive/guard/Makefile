@@ -32,7 +32,7 @@ UV_LIB := /usr/lib
 
 # ---- Sources ----
 LOCAL_SRCS_C := $(sort $(wildcard *.c))
-COMMON_SRCS_C := ../common/hive_common_sql.c ../common/hive_common_sock.c
+COMMON_SRCS_C := ../common/hive_common_sql.c ../common/hive_common_sock.c ../common/hive_common_config.c
 
 SRCS_C := $(LOCAL_SRCS_C) $(COMMON_SRCS_C)
 LINK_SRCS_C := $(LOCAL_SRCS_C) $(COMMON_SRCS_C)
@@ -102,3 +102,7 @@ $(MAIN): $(LINK_OBJS)
 
 clean:
 	rm -f $(OBJS) $(MAIN)
+
+.PHONY: test-config
+test-config: $(MAIN)
+	HIVE_GUARD_BINARY="$(CURDIR)/$(MAIN)" bash tests/run_config_tests.sh

@@ -1,3 +1,28 @@
+# Configuration tests (Stage 0, Commit 1)
+
+```sh
+make -C hive/guard test-config
+SANITIZE=1 bash hive/guard/tests/run_config_tests.sh
+```
+
+The normal suite builds the full guard binary, runs C tests for the shared JSON
+and bootstrap reader and immutable configuration interface, then runs 18 Python
+CLI integration tests against the actual guard entry point. It checks mode
+selection, precedence, production defaults, invalid membership and endpoints,
+independent node paths, malformed input and startup refusal. One test creates a
+real populated RocksDB under `/tmp` and verifies every database file remains
+byte-for-byte unchanged after configuration checks and refused startup, including
+`--initialize`. Test configuration/data directories are isolated and removed.
+
+The sanitizer run instruments the shared reader, resolver and actual entry point
+with ASan/UBSan. It links only the configuration entry-point paths using dead
+section removal; unused backend services are not exercised. No Raft commits or
+daemon recovery are claimed by this configuration suite. Python 3 and RocksDB's
+shared library are required in addition to the build dependencies.
+
+See [CONFIGURATION.md](../CONFIGURATION.md) for the runtime interface, safety gate
+and work reserved for later commits.
+
 # Erasure-code regression tests
 
 From the repository root:
