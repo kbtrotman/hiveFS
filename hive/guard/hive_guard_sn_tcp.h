@@ -39,6 +39,7 @@ typedef int (*hifs_sn_recv_cb)(uint32_t storage_node_id,
                                uint64_t *out_block_offset);
 
 int hifs_sn_tcp_start(uint16_t port, hifs_sn_recv_cb cb);
+int hifs_sn_tcp_start_data_only(const char *address, uint16_t port, hifs_sn_recv_cb cb);
 void hifs_sn_tcp_stop(void);
 int hifs_sn_tcp_send(uint32_t storage_node_id,
                      uint32_t shard_id,

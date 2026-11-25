@@ -533,7 +533,7 @@ int hg_kv_get_raw(const char *key, size_t key_len,
     return hg_kv_get_value(key, key_len, out_buf, buf_len);
 }
 
-int hg_kv_init(const char *path)
+static int kv_open(const char *path, bool create)
 {
     if (!path || !*path) return -EINVAL;
     if (hg_kv_metadata_owned()) return -EDEADLK;
@@ -542,7 +542,7 @@ int hg_kv_init(const char *path)
     char *error = NULL;
     rocksdb_options_t *options = rocksdb_options_create();
     if (!options) { hg_kv_metadata_unlock(); return -ENOMEM; }
-    rocksdb_options_set_create_if_missing(options, 1);
+    rocksdb_options_set_create_if_missing(options, create);
     g_db = rocksdb_open(options, path, &error);
     rocksdb_options_destroy(options);
     if (error || !g_db) {
@@ -589,6 +589,9 @@ int hg_kv_init(const char *path)
     hg_kv_metadata_unlock();
     return 0;
 }
+
+int hg_kv_init(const char *path) { return kv_open(path, true); }
+int hg_kv_open_existing(const char *path) { return kv_open(path, false); }
 
 void hg_kv_shutdown(void)
 {

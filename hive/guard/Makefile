@@ -9,6 +9,10 @@
 
 # Minimal Makefile for the wrapper.
 
+ifneq ($(shell pkg-config --modversion raft),0.22.1)
+  $(error "Stage 0 adapter requires installed C libraft 0.22.1")
+endif
+
 CC   := gcc
 CXX  := g++
 
@@ -112,3 +116,7 @@ test-raft-codec:
 
 test-metadata-txn:
 	bash tests/run_metadata_txn_tests.sh
+
+.PHONY: test-raft-integration
+test-raft-integration: $(MAIN)
+	bash tests/run_raft_integration_tests.sh

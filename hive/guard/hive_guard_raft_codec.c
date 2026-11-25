@@ -311,6 +311,15 @@ static int payload(struct cursor *c, struct RaftCmd *cmd)
         if (!c->encode) j->raft_replay = (int32_t)replay;
         return 0;
     }
+    case HG_OP_PUT_SETTING_TXN: {
+        struct RaftSettingTxn *t = &cmd->u.setting_txn;
+        U16(t->request_length);
+        if (!t->request_length || t->request_length > sizeof(t->request)) return -EINVAL;
+        TRY(blob(c, t->request, t->request_length));
+        U64(t->setting.cluster_id); U32(t->setting.flags);
+        TEXT(t->setting.key); TEXT(t->setting.value);
+        return t->setting.cluster_id && !t->setting.flags && t->setting.key[0] ? 0 : -EINVAL;
+    }
     case HG_OP_STORAGE_NODE_UPDATE: {
         struct hive_guard_storage_update_cmd *s = &cmd->u.storage_update;
         U64(s->cluster_id); U64(s->node_id); TRY(storage_node(c, &s->node));

@@ -58,6 +58,11 @@ static void sample_command(struct RaftCmd *cmd, uint8_t opcode)
     cmd->op_type = opcode;
     uint64_t seed = UINT64_C(0x0102030405060708);
     switch (opcode) {
+    case HG_OP_PUT_SETTING_TXN:
+        cmd->u.setting_txn.request_length = 6;
+        memcpy(cmd->u.setting_txn.request, "sample", 6);
+        N64(cmd->u.setting_txn.setting.cluster_id);
+        S(cmd->u.setting_txn.setting.key); S(cmd->u.setting_txn.setting.value); break;
     case HG_OP_PUT_BLOCK: {
         struct RaftPutBlock *b = &cmd->u.block;
         b->hash_algo = 1; N64(b->volume_id); N64(b->block_no); N64(b->version);

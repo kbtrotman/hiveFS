@@ -182,9 +182,13 @@ struct hg_setting_retry_entry {
 
 static pthread_t sn_thread;
 static int sn_listen_fd = -1;
-static volatile bool sn_running = false;
+static _Atomic bool sn_running = false;
 static uint16_t sn_port = HIFS_STRIPE_TCP_DEFAULT_PORT;
 static hifs_sn_recv_cb sn_recv_cb;
+static pthread_mutex_t sn_cancel_mutex = PTHREAD_MUTEX_INITIALIZER;
+static int sn_cancel_fd = -1; /* duplicate owned solely for shutdown cancellation */
+static bool sn_data_only;
+static const char *sn_bind_address;
 static int tcp_recv_file_on_new_node(int sock_fd);
 extern const char *g_snapshot_dir;
 extern const char *g_mysqldump_path;
@@ -1172,17 +1176,29 @@ static void *sn_listener_thread(void *arg)
 {
 	(void)arg;
 	while (sn_running) {
+        pthread_mutex_lock(&sn_cancel_mutex);
+        if (sn_cancel_fd >= 0) { close(sn_cancel_fd); sn_cancel_fd = -1; }
+        pthread_mutex_unlock(&sn_cancel_mutex);
 		struct sockaddr_storage ss;
 		socklen_t slen = sizeof(ss);
 		int fd = accept(sn_listen_fd, (struct sockaddr *)&ss, &slen);
 		if (fd < 0) {
 			if (errno == EINTR)
 				continue;
+            if (!sn_running) break;
 			perror("stripe tcp: accept");
 			continue;
 		}
 
-		uint32_t peek_magic = 0;
+		pthread_mutex_lock(&sn_cancel_mutex);
+        sn_cancel_fd = dup(fd);
+        bool accepting = sn_running && sn_cancel_fd >= 0;
+        pthread_mutex_unlock(&sn_cancel_mutex);
+        if (!accepting) { close(fd); break; }
+        struct timeval timeout = {.tv_sec = 2};
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+        uint32_t peek_magic = 0;
 		ssize_t peeked;
 		do {
 			peeked = recv(fd, &peek_magic, sizeof(peek_magic),
@@ -1191,6 +1207,10 @@ static void *sn_listener_thread(void *arg)
 
 		if (peeked == (ssize_t)sizeof(peek_magic)) {
 			uint32_t magic = ntohl(peek_magic);
+            if (sn_data_only && (magic == SNAPSHOT_XFER_MAGIC || magic == HG_JOIN_CLUSTER_MAGIC ||
+                magic == HG_TOKEN_METADATA_MAGIC || magic == HG_SETTING_MSG_MAGIC || magic == HG_STATS_MSG_MAGIC)) {
+                close(fd); continue;
+            }
 			if (magic == SNAPSHOT_XFER_MAGIC) {
 				tcp_recv_file_on_new_node(fd);
 				continue;
@@ -1231,7 +1251,11 @@ static void *sn_listener_thread(void *arg)
 			.payload_len     = ntohl(hdr.payload_len),
 		};
 
-		if (local.payload_len == 0) {
+		if (sn_data_only && (local.storage_node_id != storage_node_id ||
+            local.shard_id >= HIFS_EC_STRIPES || local.payload_len > 4u*1024u*1024u)) {
+            close(fd); continue;
+        }
+        if (local.payload_len == 0) {
 			handle_fetch_request(fd, &local);
 			continue;
 		}
@@ -1266,7 +1290,7 @@ static void *sn_listener_thread(void *arg)
 	return NULL;
 }
 
-int hifs_sn_tcp_start(uint16_t port, hifs_sn_recv_cb cb)
+static int sn_start(uint16_t port, hifs_sn_recv_cb cb)
 {
 	if (sn_running)
 		return 0;
@@ -1289,7 +1313,10 @@ int hifs_sn_tcp_start(uint16_t port, hifs_sn_recv_cb cb)
 		.sin_addr.s_addr = htonl(INADDR_ANY),
 	};
 
-	if (bind(sn_listen_fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+	if (sn_bind_address && inet_pton(AF_INET, sn_bind_address, &addr.sin_addr) != 1) {
+        close(sn_listen_fd); sn_listen_fd = -1; return -1;
+    }
+    if (bind(sn_listen_fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
 		perror("stripe tcp: bind");
 		close(sn_listen_fd);
 		sn_listen_fd = -1;
@@ -1311,19 +1338,29 @@ int hifs_sn_tcp_start(uint16_t port, hifs_sn_recv_cb cb)
 		sn_running = false;
 		return -1;
 	}
-	pthread_detach(sn_thread);
+
 	return 0;
 }
 
+int hifs_sn_tcp_start(uint16_t port, hifs_sn_recv_cb cb)
+{ if (sn_running) return 0;
+  sn_data_only = false; sn_bind_address = NULL; return sn_start(port, cb); }
+int hifs_sn_tcp_start_data_only(const char *address, uint16_t port, hifs_sn_recv_cb cb)
+{ if (sn_running) return -EALREADY;
+  sn_data_only = true; sn_bind_address = address; return sn_start(port, cb); }
 void hifs_sn_tcp_stop(void)
 {
-	if (!sn_running)
-		return;
-	sn_running = false;
-	if (sn_listen_fd >= 0) {
-		close(sn_listen_fd);
-		sn_listen_fd = -1;
-	}
+    if (!sn_running) return;
+    sn_running = false;
+    shutdown(sn_listen_fd, SHUT_RDWR);
+    pthread_mutex_lock(&sn_cancel_mutex);
+    if (sn_cancel_fd >= 0) shutdown(sn_cancel_fd, SHUT_RDWR);
+    pthread_mutex_unlock(&sn_cancel_mutex);
+    pthread_join(sn_thread, NULL);
+    close(sn_listen_fd); sn_listen_fd = -1;
+    pthread_mutex_lock(&sn_cancel_mutex);
+    if (sn_cancel_fd >= 0) { close(sn_cancel_fd); sn_cancel_fd = -1; }
+    pthread_mutex_unlock(&sn_cancel_mutex);
 }
 
 static int connect_to_target(uint32_t node_id)

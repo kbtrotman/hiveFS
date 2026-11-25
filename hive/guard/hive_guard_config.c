@@ -408,7 +408,7 @@ void hg_runtime_config_print(const struct hg_runtime_config *c, FILE *stream)
         voters += c->raft[i].voter;
     }
     fprintf(stream, "configured_voters=%zu required_quorum=%zu metadata_policy=Raft_commit_then_sync_RocksDB_WAL\n", voters, voters / 2 + 1);
-    fprintf(stream, "configuration_only: no running Raft instance, commit, replication or redundancy is demonstrated\n");
+    fprintf(stream, "configuration: readiness and durable recovery are verified separately at runtime\n");
     fprintf(stream, "data redundancy: existing 4+2/replica formats and placement retained; co-located fragments do not protect against node loss; four nodes do not guarantee survival of any two node failures\n");
     fprintf(stream, "config=%s\nkv_dir=%s\nraft_dir=%s\nwbl_dir=%s\nmcl_dir=%s\nsnapshot_dir=%s\nlog_dir=%s\nguard_socket=%s\nlisten=%s:%u idle_timeout_ms=%u initialize=%s\n",
             c->config_path, c->kv_dir, c->raft_dir, c->wbl_dir, c->mcl_dir, c->snapshot_dir,
@@ -423,7 +423,7 @@ void hg_runtime_config_usage(FILE *stream)
     for (size_t i = 0; i < SETTING_COUNT; ++i)
         fprintf(stream, "  --%s=VALUE  environment: %s  JSON: %s\n", settings[i].option, settings[i].env, settings[i].key);
     fprintf(stream, "HIVEFS_CONFIG selects the configuration file; --config overrides it.\n");
-    fprintf(stream, "Commit 1 supports read-only configuration validation; daemon startup is disabled pending durable Raft integration.\n");
+    fprintf(stream, "Development startup uses real single-member Raft. Initialize fresh isolated stores explicitly with --initialize.\n");
 }
 
 static struct hg_runtime_config installed;

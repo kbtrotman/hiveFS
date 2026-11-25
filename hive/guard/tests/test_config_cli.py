@@ -246,18 +246,18 @@ class ConfigurationCLI(unittest.TestCase):
         before = hashes()
         self.good()
         self.assertEqual(hashes(), before)
-        self.bad("durable Raft startup is not yet integrated", check=False)
+        self.bad("startup/recovery refused", check=False)
         self.assertEqual(hashes(), before)
-        self.bad("durable Raft startup is not yet integrated", "--initialize", check=False)
+        self.bad("requires empty isolated stores", "--initialize", check=False)
         self.assertEqual(hashes(), before)
         self.assertFalse((dbpath.parent / "hive_guard_raft").exists())
 
     def test_no_fake_startup_in_any_mode(self):
-        self.bad("refusing to serve requests", check=False)
+        self.bad("startup/recovery refused", check=False)
         self.config.update(self.members(3), mode="cluster-test")
-        self.bad("refusing to serve requests", check=False)
+        self.bad("explicit development mode only", check=False)
         self.config.update(self.members(4), mode="production")
-        self.bad("refusing to serve requests", check=False)
+        self.bad("explicit development mode only", check=False)
 
     def test_help_does_not_read_configuration(self):
         result = subprocess.run([self.binary, "--help"], env=self.env | {"HIVEFS_CONFIG": "/absent"},

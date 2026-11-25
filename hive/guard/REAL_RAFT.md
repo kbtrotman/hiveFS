@@ -1,0 +1,186 @@
+# Single-node development Raft (Stage 0, Commit 4)
+
+Development mode is a supported topology of the real persistence stack. It runs
+C libraft **0.22.1** with its libuv TCP transport and durable logs, and the existing
+RocksDB handle with the Commit 3 metadata transaction engine. There is no simulated
+log/leader/commit implementation or nondurable fallback. Production and cluster-test
+configuration validation remains available, but their runtime is gated until the
+following stages. Single-node mode has no node-failure redundancy.
+
+## Initialize, start, and restart
+
+Use an explicit configuration as described in `CONFIGURATION.md`. For example,
+put the following in a configuration file outside the two store directories:
+
+```json
+{
+  "mode": "development",
+  "cluster_id": 73,
+  "storage_node_id": 1,
+  "data_dir": "/tmp/hivefs-development/node1",
+  "storage_nodes": [
+    {"id": 1, "address": "127.0.0.1", "guard_port": 17070,
+     "stripe_port": 17071, "capacity_bytes": 1099511627776}
+  ],
+  "raft_members": [
+    {"id": 1, "address": "127.0.0.1:17072", "role": "voter"}
+  ]
+}
+```
+
+```sh
+./hive_guard --config=/path/to/node.json --check-config
+./hive_guard --config=/path/to/node.json --initialize
+# SIGTERM for clean shutdown, then restart without --initialize:
+./hive_guard --config=/path/to/node.json
+```
+
+Initialization requires absent/empty isolated Raft and KV directories. Populated
+legacy databases are refused without opening/migrating them. Reinitializing a
+previously initialized cluster is refused. Do not point these commands at a store
+that needs preservation or adoption. There is no migration operation in this stage.
+
+The guard holds a process lifetime flock. State directories must belong to its uid,
+be inaccessible for writes by other users, and contain no symlink path components.
+The KV directory, Raft directory and initialization-complete marker have identical
+versioned `HGDV` bindings: BE schema u16, cluster u64, node u64, six BE u16-length
+paths/addresses, two BE u16 ports and a 32-byte random store-pair token. This token
+binds the two stores; it is unrelated to filesystem identity or CAS. The files are
+created exclusively and fsynced with their directories. Configuration changes to
+these bindings are refused; reconfiguration needs a separately reviewed procedure.
+A crash before the completion marker is durable requires operator review. Startup
+never finishes interrupted initialization or re-bootstraps automatically.
+
+Normal recovery opens an existing database with create-if-missing disabled, verifies
+its transaction control chain, and verifies every already-applied metadata command
+against its exact Raft term/index/identity/fingerprint receipt. An applied position
+absent from the log, mismatched receipts, snapshots, truncated prefixes, incompatible
+commands or identities stop startup. No synthetic applied index is created. The
+single voter obtains leadership through libraft. A committed startup barrier forces
+replay of prior log entries before readiness. Previously persisted metadata commands
+are exact receipt replays, with no repeated mutations; committed-but-unapplied entries
+apply their original bytes. Non-metadata barriers/configuration entries can leave gaps
+between metadata positions. RocksDB's position tracks the last **metadata command**;
+libraft's `last_applied` can be greater after a barrier. They need not be numerically
+equal. Neither is fast-forwarded from the other.
+
+Snapshots/log compaction and Raft snapshot transfer are deliberately unavailable until
+Commit 7. The threshold is set to UINT_MAX and the FSM snapshot callback refuses the
+operation. Retain the complete Raft log and RocksDB receipts; do not manually prune
+them. Corrupt segment auto-recovery is disabled: corruption is a diagnostic, not
+permission to discard possibly committed history. Disk-space bounds/retention remain
+an operational limitation of this stage.
+
+## Enabled interfaces and records
+
+The normal executable serves a uid-only Unix control socket (configured
+`guard_socket`, default under `data_dir`). One JSON object per connection is framed
+by a **4-byte big-endian length**, with requests bounded to 4096 bytes. Responses
+use the same framing. Supported operations:
+
+```json
+{"op":"raft_status"}
+{"op":"setting_put","request_id":"stable-request-1","key":"test.key","value":"value"}
+{"op":"setting_get","key":"test.key"}
+```
+
+`setting_put` returns status 0 only after the real Raft apply callback. `outcome` is
+also required to be zero for mutation success; code 6 is conflicting reuse of a
+request identity. The response carries the actual log index, original request index,
+replayed flag, and original result value. On connection loss, retry the same request
+ID and contents; never infer rollback. Reads use a Raft barrier before accessing the
+managed store. Status is observational, not a linearizable metadata read. Operations
+are serialized by the adapter; the C API rejects a second concurrent in-flight job
+with EBUSY and never drops a live callback on a caller timeout.
+
+Opcode **53 PUT_SETTING_TXN** extends the existing HGRC v1 envelope without changing
+any old opcode's payload. Its payload is BE request-length u16 (1..128), binary request
+bytes, cluster u64, flags u32 (zero), key T64, value T256. Text Tn means BE length u16,
+that many non-NUL bytes, maximum n-1. UUID/inode/CAS layouts are unchanged. Older peers
+reject the unknown opcode; mixed deployments are not enabled. Libraft UV requires
+8-byte entry alignment: HGRC's own payload length identifies canonical bytes, followed
+only by 0..7 zero transport padding bytes. Nonzero padding and noncanonical lengths
+are refused. Transaction fingerprints cover HGRC bytes excluding transport padding.
+No C structure padding is serialized.
+
+Settings are new RocksDB records, separate from the legacy SQL settings table:
+
+- Key: `gs` + BE schema u16=1 + cluster u64 + name-length u16 + name bytes.
+- Value: `HGSV` + BE schema u16=1 + value-length u16 + value bytes.
+- Idempotency scope: `gs` + BE cluster u64; request ID from the committed command.
+
+This is a narrow administrative metadata operation to exercise the real engine;
+it does not convert old namespace, session, token, lease, SQL or control mutations.
+All old direct-apply/initialization gateways reject mutation. The legacy TCP server
+returns EOPNOTSUPP before opening its stores; neither it nor the segmentation workers
+are started. Kernel/Hi-Command traffic and namespace operations remain unavailable
+until the authoritative routing stage. Its configured guard TCP port is therefore
+not listened on yet. No MariaDB service is needed for this development startup.
+
+The existing stripe port provides local fragment send/fetch using its unchanged
+physical data protocol. Snapshot/join/token/settings/stats messages are rejected in
+this data-only listener. Incoming fragments must target this node and a valid shard,
+with a 4 MiB limit. Fragment bytes are local physical storage, not authoritative
+metadata; they do not acknowledge namespace mutations. Their existing durability and
+CAS/placement/EC formats are unchanged. Existing standalone single-node EC/placement
+and fragment-allocation test capabilities remain supported.
+
+## Commit/apply/failure boundary
+
+```text
+local request -> HGRC -> raft_apply -> durable Raft log -> quorum commit
+             -> FSM apply(actual entry term,index) -> atomic RocksDB WriteBatch
+             -> sync WAL success -> libraft last_applied -> callback -> response
+```
+
+The FSM uses Commit 3's transaction API. Metadata, request result, idempotency receipt
+and actual applied position share a WriteBatch, `sync=1`, `disableWAL=0`. Business
+conflicts are durable deterministic results. Any storage/construction/decode error
+is fatal; it cannot become successful FSM application.
+
+In libraft 0.22.1, FSM success precedes advancing `last_applied` and completing the
+client callback. Its legacy async I/O path does not reliably propagate FSM errors
+back to the event loop. Consequently this adapter **exits 74 inside the FSM on any
+unrecoverable error**, before returning. It does not return zero, advance the index,
+or respond successfully. Already committed log entries remain on disk. The service
+supervisor/operator restarts the same stores; replay either applies an unpersisted
+transaction or verifies its durable receipt when a reported write failure had
+actually persisted. Initialization is not repeated. Returning an error to libraft
+and continuing its I/O loop would violate this boundary and is deliberately avoided.
+Unexpected proposal errors also fail-stop because the audited legacy implementation
+can consume the input buffer before returning a submission error. The adapter never
+blindly frees/retries a command whose ownership or commit outcome is uncertain.
+
+Upstream callback behavior audited at:
+https://github.com/cowsql/raft/blob/v0.22.1/src/legacy.c
+
+## Executed verification and test seams
+
+```sh
+make -C hive/guard
+make -C hive/guard test-config test-raft-codec test-metadata-txn test-raft-integration
+SANITIZE=1 bash hive/guard/tests/run_raft_integration_tests.sh
+SANITIZE=1 bash hive/guard/tests/run_metadata_txn_tests.sh
+SANITIZE=1 bash hive/guard/tests/run_raft_codec_tests.sh
+bash hive/guard/tests/run_erasure_code_tests.sh
+```
+
+Integration tests create isolated real databases and real libraft processes with
+loopback ports and a private Unix socket. They cover initialize/election, synchronous
+application, graceful stop/restart, SIGKILL restart, new commands after recovery,
+idempotency/conflicts across restart, concurrent requests, store-identity protection,
+missing history and interrupted initialization refusal, unsafe endpoint rejection,
+and existing physical fragment persistence/transport.
+
+A separately linked test binary wraps observability events and `rocksdb_write`;
+normal production objects/library calls are otherwise identical. There are **no fault
+switches or fake commit implementations in the daemon**. Tests kill at eight phases:
+before proposal, before log write submission, after log persistence/before commitment,
+after commitment/before FSM work, before RocksDB persistence, after RocksDB persistence,
+after FSM success/before response, and after response send. Both pre-persistence and
+post-persistence reported RocksDB errors must exit without success and recover the
+same committed command on restart. The tests assert that `last_applied < failed_index`
+while `stored,committed >= failed_index`. Installed libraft/RocksDB themselves are
+real, prebuilt shared libraries; sanitizers instrument repository code, not those
+shared libraries. Faults model process termination and uncertain write outcomes,
+not destructive media loss or a power-cut guarantee on an arbitrary filesystem.

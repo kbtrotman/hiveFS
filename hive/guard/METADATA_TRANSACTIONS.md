@@ -227,3 +227,11 @@ schema or legacy-adoption change requires an explicit reviewed compatibility pla
 Older guard binaries that do not recognize these controls are not safe writers
 for a managed store. Do not downgrade or mix such writers with managed metadata;
 recognition and write refusal in this version cannot retrofit older executables.
+
+## Commit 4 adapter
+
+[REAL_RAFT.md](REAL_RAFT.md) describes the libraft adapter now invoking this API.
+`hg_meta_store_read()` provides mutex-protected managed-store reads without
+inventing an application position. The adapter performs a Raft barrier first.
+`hg_kv_open_existing()` disables create-if-missing for recovery. These additions
+change no transaction-control or legacy metadata formats.

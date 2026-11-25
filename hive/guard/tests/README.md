@@ -1,3 +1,21 @@
+## Real single-node Raft integration (Stage 0 Commit 4)
+
+```sh
+make -C hive/guard test-raft-integration
+SANITIZE=1 bash hive/guard/tests/run_raft_integration_tests.sh
+```
+
+Uses installed C libraft 0.22.1 and RocksDB, private temporary directories,
+loopback ports and a uid-only Unix socket. Seven integration tests cover durable
+initialize/elect/commit/restart, request replay and conflicting reuse, 24 concurrent
+requests, missing-history and identity protection, SIGKILL at eight boundaries,
+uncertain RocksDB failures before/after actual persistence, and local fragment
+transport recovery. The separately linked fault binary wraps production events
+and real RocksDB writes; the daemon has no test fault environment or fake Raft.
+See [REAL_RAFT.md](../REAL_RAFT.md) for architecture and limitations. A sandbox
+that forbids sockets or runs under ptrace cannot execute networking/LeakSanitizer
+checks; run these tests with those facilities available.
+
 # Atomic metadata transaction tests (Stage 0, Commit 3)
 
 ```sh

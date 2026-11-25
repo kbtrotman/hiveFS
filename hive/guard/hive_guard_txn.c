@@ -338,6 +338,18 @@ static bool metadata_key(const void *key, size_t length)
     const uint8_t *k = key;
     return k[0] && (length < 2 || (memcmp(k, "ed", 2) && memcmp(k, "ea", 2)));
 }
+int hg_meta_store_read(const void *key, size_t key_length, uint8_t **out, size_t *length)
+{
+    if (!out || !length || !metadata_key(key, key_length)) return -EINVAL;
+    *out = NULL; *length = 0;
+    if (hg_kv_metadata_owned()) return -EDEADLK;
+    rocksdb_t *db = hg_kv_metadata_lock();
+    int rc = !db ? -ENODEV : hg_kv_metadata_state() != HG_KV_META_READY ? -EUCLEAN : 0;
+    if (!rc) rc = read_value(db, key, key_length, HG_META_MAX_VALUE, out, length);
+    hg_kv_metadata_unlock();
+    return rc;
+}
+
 static int failure(struct hg_meta_txn *tx, int error)
 {
     if (tx && !pthread_equal(tx->owner, pthread_self())) return -EPERM;

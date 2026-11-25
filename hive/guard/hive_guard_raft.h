@@ -328,6 +328,13 @@ struct RaftSnapshotMeta {
     uint64_t last_index_idx; // last included Raft log index
 };
 
+/* New operation: request identity is replicated, never generated on replay. */
+struct RaftSettingTxn {
+    uint16_t request_length;
+    uint8_t request[128];
+    struct RaftClusterSetting setting;
+};
+
 struct RaftCmd {
     uint8_t op_type;
     uint8_t reserved[3];
@@ -342,6 +349,7 @@ struct RaftCmd {
         struct RaftPutSession session_put;
         struct RaftSessionCleanup session_cleanup;
         struct RaftClusterSetting setting;
+        struct RaftSettingTxn setting_txn;
         struct RaftClusterCert  cluster_cert;
         struct RaftClusterAudit cluster_audit;
         struct RaftJoinSec join_sec;
@@ -385,7 +393,7 @@ struct hg_snapshot_source {
 /* Start Raft in a background thread. Returns 0 on success. */
 int  hg_raft_init(const struct hg_raft_config *cfg);
 
-/* Optional: clean shutdown (can be TODO for now). */
+/* Clean shutdown of the real adapter. */
 void hg_raft_shutdown(void);
 
 /* Helper: is this node currently the Raft leader? */
@@ -394,12 +402,10 @@ int hg_guard_setting_store(const struct RaftClusterSetting *setting);
 bool hg_guard_setting_key_is_valid(const char *key);
 bool hg_guard_setting_value_is_valid(const char *value);
 
-/* Local scaffold until libraft is fully wired:
- * propose -> mark committed -> apply in log order.
- * The submit helpers below intentionally hide commit/apply so callers stop
- * treating commit callbacks as the only place where real work happens. */
+/* Legacy wrappers reject unsupported operations. Only typed setting transactions
+ * can currently be proposed; the result-aware adapter API is preferred. */
 int hg_raft_submit_cmd_sync(const struct RaftCmd *cmd, uint64_t *out_index);
-/* Decode completely before selecting an existing handler. Not a commit API. */
+/* Decode/validate only; direct mutation through this legacy gateway is blocked. */
 int hg_raft_apply_encoded(const void *data, size_t length, uint64_t log_index);
 bool hg_raft_opcode_has_handler(uint16_t opcode);
 uint64_t hg_raft_last_committed_index(void);

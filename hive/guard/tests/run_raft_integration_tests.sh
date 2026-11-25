@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+guard_dir=$(cd "$(dirname "$0")/.." && pwd)
+build=$(mktemp -d /tmp/hivefs-real-raft.XXXXXX)
+trap 'rm -rf "$build"' EXIT
+read -r -a mysql_flags <<< "$(mysql_config --cflags)"
+san=()
+if [[ ${SANITIZE:-0} == 1 ]]; then
+    san=(-O0 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-pie -no-pie)
+    mkdir "$build/objects"
+    for source in "$guard_dir"/*.c "$guard_dir"/../common/hive_common_{sql,sock,config}.c; do
+        gcc -std=gnu11 -g -Wall -Wextra "${san[@]}" "${mysql_flags[@]}" \
+            -c "$source" -o "$build/objects/$(basename "${source%.c}").o"
+    done
+    objects=("$build/objects/"*.o)
+else
+    mapfile -t objects < <(find "$guard_dir" -maxdepth 1 -name '*.o' -print | sort)
+    objects+=("$guard_dir"/../common/hive_common_{sql,sock,config}.o)
+fi
+libs=(-L/usr/local/lib -lbrpc -lraft -luv -lgflags -lssl -lcrypto -lm -lpthread -ldl
+      -lerasurecode -lrocksdb -lprotobuf)
+read -r -a mysql_libs <<< "$(mysql_config --libs)"
+gcc -std=gnu11 -g -Wall -Wextra -Werror "${san[@]}" "${mysql_flags[@]}" \
+    -c "$guard_dir/tests/raft_integration_faults.c" -o "$build/faults.o"
+g++ "${san[@]}" "${objects[@]}" "${libs[@]}" "${mysql_libs[@]}" -o "$build/guard"
+g++ "${san[@]}" "${objects[@]}" "$build/faults.o" \
+    -Wl,--wrap=hg_consensus_event -Wl,--wrap=rocksdb_write \
+    "${libs[@]}" "${mysql_libs[@]}" -o "$build/fault_guard"
+HIVE_GUARD_BINARY="$build/guard" HIVE_GUARD_FAULT_BINARY="$build/fault_guard" \
+    python3 "$guard_dir/tests/test_raft_integration.py" "$@"

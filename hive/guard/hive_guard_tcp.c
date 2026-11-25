@@ -1603,6 +1603,8 @@ static void on_signal(int s)
 /* -------------------------------------------------------------------------- */
 int hive_guard_tcp_server_main(void)
 {
+    /* Direct legacy metadata mutations remain blocked until Stage 0 Commit 6. */
+    return -EOPNOTSUPP;
 	printf("here!\n");
 	signal(SIGINT, on_signal);
 	signal(SIGTERM, on_signal);

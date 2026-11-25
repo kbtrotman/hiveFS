@@ -86,3 +86,6 @@ int hg_meta_txn_set_result(struct hg_meta_txn *tx, uint32_t code,
  * an error does not prove rollback. There is no blind retry on the same handle. */
 int hg_meta_txn_commit(struct hg_meta_txn **tx, struct hg_meta_result *out);
 void hg_meta_txn_abort(struct hg_meta_txn **tx);
+
+/* Read-only managed-store access. A Raft barrier is the adapter's responsibility. */
+int hg_meta_store_read(const void *key, size_t key_length, uint8_t **out, size_t *length);

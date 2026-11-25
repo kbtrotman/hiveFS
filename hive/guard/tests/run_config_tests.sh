@@ -14,13 +14,16 @@ fi
 env -i PATH="$PATH" "$test_build/test_config"
 if [[ ${SANITIZE:-0} == 1 ]]; then
     read -r -a mysql_flags <<< "$(mysql_config --cflags)"
-    # The real entry point currently refuses daemon startup. Dead-section removal
-    # permits testing that entry point without linking unused backend services.
-    "${CC:-gcc}" "${flags[@]}" "${mysql_flags[@]}" -ffunction-sections -fdata-sections \
-        "$repo_root/hive/guard/hive_guard.c" \
-        "$repo_root/hive/guard/hive_guard_config.c" \
-        "$repo_root/hive/common/hive_common_config.c" \
-        -Wl,--gc-sections -o "$test_build/hive_guard"
+    # Exercise the real entry point and backend with startup refusal fixtures;
+    # configuration validation still opens no stores and starts no listeners.
+    mkdir "$test_build/objects"
+    for source in "$repo_root"/hive/guard/*.c "$repo_root"/hive/common/hive_common_{sql,sock,config}.c; do
+        "${CC:-gcc}" "${flags[@]}" -O0 "${mysql_flags[@]}" \
+            -c "$source" -o "$test_build/objects/$(basename "${source%.c}").o"
+    done
+    g++ -fsanitize=address,undefined -fno-pie -no-pie "$test_build/objects/"*.o \
+        -L/usr/local/lib -lbrpc -lraft -luv -lgflags -lssl -lcrypto -lm -lpthread -ldl \
+        -lerasurecode -lrocksdb -lprotobuf $(mysql_config --libs) -o "$test_build/hive_guard"
     export HIVE_GUARD_BINARY="$test_build/hive_guard"
 elif [[ -z ${HIVE_GUARD_BINARY:-} ]]; then
     make -C "$repo_root/hive/guard" -j2

@@ -1,14 +1,15 @@
-# Guard configuration — Stage 0, Commit 1
+# Guard configuration — Stage 0
 
 Development is a permanent supported operating mode. All modes will share the
 same durable Raft state machine, RocksDB transactions and recovery. Their primary
 difference is permitted topology.
 
-This commit implements configuration resolution and validation. **Daemon startup
-is deliberately disabled until Commit 4 provides durable Raft recovery and
-readiness.** No mode can enter the old in-memory commit path. `--check-config`
-validates configuration without opening, initializing or modifying any storage.
-`--initialize` records intent only; it cannot initialize anything in this commit.
+Configuration resolution and validation are shared across all modes.
+`--check-config` validates without opening, initializing or modifying storage.
+Explicit development mode now supports real durable single-member Raft startup
+and recovery; `--initialize` creates only fresh isolated stores. See
+[REAL_RAFT.md](REAL_RAFT.md) for the enabled interfaces and recovery requirements.
+Cluster-test and production runtime remain gated in Stage 0 Commit 4.
 
 ## Selection and precedence
 
@@ -135,8 +136,15 @@ conventional two-location-loss tolerance. Neither mode selection nor successful
 configuration validation claims production-equivalent data redundancy.
 
 Configuration is copied into a read-only startup interface once; installation a
-second time is rejected. Durable mode/cluster identity binding, matching Raft
-history checks, safe restarts and approved membership reconfiguration are not
-implemented in Commit 1. Normal startup therefore fails before opening any data,
-including populated legacy RocksDB databases. No migration or reinitialization
-has been added. The mandatory real-Raft single-node gate remains Commit 4.
+second time is rejected. Development startup now binds durable mode/cluster/node
+identity to the store pair and verifies matching Raft history before readiness.
+Legacy populated stores and mismatched/incomplete state are refused. No migration,
+automatic reinitialization or membership reconfiguration has been added.
+
+## Stage 0 Commit 4 runtime
+
+Explicit development mode now starts real single-member libraft with durable
+RocksDB transactions. See [REAL_RAFT.md](REAL_RAFT.md) for initialization,
+identity binding, recovery, the limited control socket and blocked legacy
+endpoints. Cluster-test/production runtime remains unavailable in this stage;
+`--check-config` remains read-only in every mode.
