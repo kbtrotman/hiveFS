@@ -17,7 +17,7 @@ if [[ ${SANITIZE:-0} == 1 ]]; then
     # Exercise the real entry point and backend with startup refusal fixtures;
     # configuration validation still opens no stores and starts no listeners.
     mkdir "$test_build/objects"
-    for source in "$repo_root"/hive/guard/*.c "$repo_root"/hive/common/hive_common_{sql,sock,config}.c; do
+    for source in "$repo_root"/hive/guard/*.c "$repo_root"/hive/common/hive_common_{sql,sock,config,sql_policy}.c; do
         "${CC:-gcc}" "${flags[@]}" -O0 "${mysql_flags[@]}" \
             -c "$source" -o "$test_build/objects/$(basename "${source%.c}").o"
     done

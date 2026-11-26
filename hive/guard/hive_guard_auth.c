@@ -19,6 +19,7 @@
  * Basically, this is client access, node access, and RBAC.
  * 
  */
+#include "../common/hive_common_sql_policy.h"
 #include "hive_guard_auth.h"
 #include "hive_guard_sql.h"
 #include "hive_guard_sock.h"
@@ -327,6 +328,7 @@ static void touch_empty_file(const char *path)
 
 int add_node_join_token(uint32_t node_id, const char *token)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return -EOPNOTSUPP; }
 	(void)node_id;
 
 	if (!token || !*token)
@@ -361,7 +363,7 @@ int add_node_join_token(uint32_t node_id, const char *token)
 	if (written < 0 || (size_t)written >= sizeof(sql_query))
 		return -1;
 
-	if (mysql_real_query(sqldb.conn, sql_query, (unsigned long)written) != 0) {
+	if (hifs_sql_real_query(sqldb.conn, sql_query, (unsigned long)written) != 0) {
 		fprintf(stderr, "bootstrap: failed to add node add token: %s\n",
 			mysql_error(sqldb.conn));
 		return -1;
@@ -372,6 +374,7 @@ int add_node_join_token(uint32_t node_id, const char *token)
 
 int add_node_mtls_token(const struct hive_storage_node *node)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return -EOPNOTSUPP; }
 	if (!node || !sqldb.conn || !node->uid[0])
 		return -1;
 
@@ -465,7 +468,7 @@ int add_node_mtls_token(const struct hive_storage_node *node)
 	if (written < 0 || (size_t)written >= query_len)
 		goto cleanup;
 
-	if (mysql_real_query(sqldb.conn, sql_query,
+	if (hifs_sql_real_query(sqldb.conn, sql_query,
 			     (unsigned long)written) != 0) {
 		fprintf(stderr,
 			"bootstrap: failed to persist node certificate: %s\n",
@@ -484,6 +487,7 @@ cleanup:
 
 int update_node_for_add(struct hive_storage_node *local)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return -EOPNOTSUPP; }
 	if (!local)
 		return -1;
 	const uint64_t requested_node_id = hbc.storage_node_id;

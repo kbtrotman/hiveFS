@@ -7,6 +7,7 @@
  *
  */
 
+#include "../common/hive_common_sql_policy.h"
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -452,8 +453,10 @@ static int hive_mcl_dispatch_metadata_to_cluster(const struct hive_mcl_metadata_
     (void)packets;
     (void)packet_count;
 
-    /* Future: send packets via hive_guard_sn_tcp.c to peers and await ACKs. */
-    return 0;
+    /* No implemented durable cluster publication contract exists here. Never
+     * turn this legacy scaffold into an acknowledged metadata commit. */
+    errno=EOPNOTSUPP;
+    return -EOPNOTSUPP;
 }
 
 static int hive_mcl_publish_metadata_finalized(uint64_t segment_id,
@@ -489,6 +492,7 @@ static int hive_mcl_publish_metadata_finalized(uint64_t segment_id,
 
 int hive_mcl_segment_persist_metadata(const struct hive_mcl_segment_persist_ctx *ctx)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return -EOPNOTSUPP; }
     struct hive_mcl_metadata_packet *packets = NULL;
     int rc = -1;
 
@@ -804,6 +808,7 @@ static void hive_mcl_mem_index_mark_map_delta_applied(const struct hifs_mcl_pend
 void hifs_mcl_coalescer_run(struct hifs_mcl_ctx *mcl,
                             struct hifs_meta_ctx *meta)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return; }
     struct hifs_mcl_pending_delta *deltas = NULL;
     size_t delta_count;
 

@@ -13,6 +13,7 @@
  * data transfers, encryption, and security is slowly added.
  */
 
+#include "../common/hive_common_sql_policy.h"
 #include "hive_guard_sn_tcp.h"
 #include "hive_guard_kv.h"
 #include "hive_guard_sql.h"
@@ -1343,7 +1344,8 @@ static int sn_start(uint16_t port, hifs_sn_recv_cb cb)
 }
 
 int hifs_sn_tcp_start(uint16_t port, hifs_sn_recv_cb cb)
-{ if (sn_running) return 0;
+{
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return -EOPNOTSUPP; } if (sn_running) return 0;
   sn_data_only = false; sn_bind_address = NULL; return sn_start(port, cb); }
 int hifs_sn_tcp_start_data_only(const char *address, uint16_t port, hifs_sn_recv_cb cb)
 { if (sn_running) return -EALREADY;

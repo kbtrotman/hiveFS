@@ -180,3 +180,11 @@ volume_id then volume-local inode_id. This commit changes neither identity
 structures nor allocation paths. CAS IDs remain separate B[32] fields. Existing
 RocksDB keys, metadata record versions, values and legacy snapshot files are not
 rewritten. Alternate packed-layout tests exercise messages only, never disk records.
+
+## Commit 6 extension
+
+Opcode 54 SETTINGS_TXN adds bounded canonical conditional guard-admin edits without
+changing any earlier opcode or the HGRC v1 envelope. The exact payload, atomically
+persisted outcome and peer capability upgrade are in [METADATA_ROUTING.md](METADATA_ROUTING.md).
+The registry now contains 35 commands; only 53 and 54 have enabled authoritative
+handlers. Other codecs remain useful for explicit compatibility/error detection.

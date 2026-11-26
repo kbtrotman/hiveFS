@@ -1,3 +1,4 @@
+#include "../common/hive_common_sql_policy.h"
 #include <endian.h>
 #include <errno.h>
 #include <openssl/evp.h>
@@ -344,6 +345,7 @@ int hifs_meta_map_commit(struct hifs_meta_ctx *ctx,
                          struct hifs_meta_map_builder *bld,
                          hifs_object_id_t *new_map_root_id)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return -EOPNOTSUPP; }
     hifs_object_id_t root_id;
     ssize_t idx;
     uint64_t now_ns;

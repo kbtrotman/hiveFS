@@ -1,7 +1,9 @@
 #define _GNU_SOURCE
+#include "../common/hive_common_sql_policy.h"
 /* Explicit isolated development/cluster-test guard startup. Legacy mutation servers are
- * deliberately not started. Filesystem namespace routing follows in Commit 6. */
+ * deliberately not started. Unsupported namespace operations remain fenced. */
 #include "hive_guard_consensus.h"
+#include "hive_guard_metadata.h"
 #include "hive_guard_kv.h"
 #include "hive_guard_sn_tcp.h"
 #include "../common/hive_common_config.h"
@@ -132,6 +134,52 @@ static void escape(char *out, const char *in)
     }
     *out = 0;
 }
+static int edit_order(const void *a,const void *b)
+{ return strcmp(((const struct RaftSettingEdit *)a)->key,((const struct RaftSettingEdit *)b)->key); }
+static bool fields(const struct hive_config_value *object,const char *const *allowed,size_t count)
+{
+    if(!object || object->type!=HIVE_CONFIG_OBJECT)return false;
+    for(const struct hive_config_value *v=object->children;v;v=v->next) {
+        bool found=false;
+        for(size_t i=0;i<count;++i)if(!strcmp(v->name,allowed[i]))found=true;
+        if(!found)return false;
+    }
+    return true;
+}
+static int settings_request(const struct hg_runtime_config *cfg,const struct hive_config_value *root,struct RaftCmd *cmd)
+{
+    const char *const top[]={"op","request_id","edits"};
+    const char *const properties[]={"key","action","value","expect","expected"};
+    if(!fields(root,top,3))return -EINVAL;
+    const char *id=string(root,"request_id");
+    const struct hive_config_value *array=hive_config_get(root,"edits");
+    if(!id || !*id || strlen(id)>128 || !array || array->type!=HIVE_CONFIG_ARRAY)return -EINVAL;
+    cmd->op_type=HG_OP_SETTINGS_TXN;
+    struct RaftSettingsTxn *t=&cmd->u.settings_txn;
+    t->cluster_id=cfg->cluster_id;t->request_length=strlen(id);memcpy(t->request,id,t->request_length);
+    for(const struct hive_config_value *v=array->children;v;v=v->next) {
+        if(t->count==HG_SETTING_EDITS_MAX || !fields(v,properties,5))return -EINVAL;
+        const char *key=string(v,"key"),*action=string(v,"action"),*condition=string(v,"expect");
+        const char *value=string(v,"value"),*expected=string(v,"expected");
+        if(!hg_guard_setting_key_is_valid(key) || !action || !condition)return -EINVAL;
+        struct RaftSettingEdit *e=&t->edits[t->count++];strcpy(e->key,key);
+        if(!strcmp(action,"put")) {
+            if(!hg_guard_setting_value_is_valid(value))return -EINVAL;
+            e->action=HG_SETTING_PUT;strcpy(e->value,value);
+        } else if(!strcmp(action,"delete") && !hive_config_get(v,"value"))e->action=HG_SETTING_DELETE;
+        else return -EINVAL;
+        if(!strcmp(condition,"any"))e->condition=HG_SETTING_ANY;
+        else if(!strcmp(condition,"absent"))e->condition=HG_SETTING_ABSENT;
+        else if(!strcmp(condition,"exists"))e->condition=HG_SETTING_EXISTS;
+        else if(!strcmp(condition,"value")) {
+            if(!hg_guard_setting_value_is_valid(expected))return -EINVAL;
+            e->condition=HG_SETTING_MATCH;strcpy(e->expected,expected);
+        } else return -EINVAL;
+        if(e->condition!=HG_SETTING_MATCH && hive_config_get(v,"expected"))return -EINVAL;
+    }
+    qsort(t->edits,t->count,sizeof(*t->edits),edit_order);
+    return hg_mutation_valid(cmd,cfg->cluster_id)?0:-EINVAL;
+}
 static void request(const struct hg_runtime_config *cfg, const char *input, size_t length,
                     char response[4096])
 {
@@ -148,16 +196,20 @@ static void request(const struct hg_runtime_config *cfg, const char *input, size
                  s.ready?"true":"false",s.leader?"true":"false",s.stored,s.committed,s.applied,s.metadata.index,
                  s.metadata.term,s.term,s.leader_id,s.leader_address,s.voters,s.quorum,s.application_failures);
         hive_config_free(root); return;
-    } else if (!rc && op && !strcmp(op,"setting_put")) {
-        const char *id = string(root,"request_id"), *key = string(root,"key"), *value = string(root,"value");
-        if (!id || !*id || strlen(id)>128 || !hg_guard_setting_key_is_valid(key) ||
-            !hg_guard_setting_value_is_valid(value)) rc = -EINVAL;
+    } else if (!rc && op && (!strcmp(op,"setting_put") || !strcmp(op,"settings_txn"))) {
+        struct RaftCmd cmd={0};
+        if(!strcmp(op,"settings_txn"))rc=settings_request(cfg,root,&cmd);
         else {
-            struct RaftCmd cmd = {.op_type = HG_OP_PUT_SETTING_TXN};
-            struct RaftSettingTxn *s = &cmd.u.setting_txn;
-            s->request_length = strlen(id); memcpy(s->request,id,s->request_length);
-            s->setting.cluster_id = cfg->cluster_id;
-            strcpy(s->setting.key,key); strcpy(s->setting.value,value);
+            const char *id=string(root,"request_id"),*key=string(root,"key"),*value=string(root,"value");
+            if(!id || !*id || strlen(id)>128 || !hg_guard_setting_key_is_valid(key) ||
+                !hg_guard_setting_value_is_valid(value))rc=-EINVAL;
+            else {
+                cmd.op_type=HG_OP_PUT_SETTING_TXN;struct RaftSettingTxn *s=&cmd.u.setting_txn;
+                s->request_length=strlen(id);memcpy(s->request,id,s->request_length);
+                s->setting.cluster_id=cfg->cluster_id;strcpy(s->setting.key,key);strcpy(s->setting.value,value);
+            }
+        }
+        if(!rc) {
             struct hg_meta_result result;
             rc = hg_consensus_submit(&cmd,&result,&index);
             if (!rc) {
@@ -257,6 +309,7 @@ int hg_development_run(const struct hg_runtime_config *cfg)
         fprintf(stderr,"hive_guard: production startup is disabled in Stage 0 Commit 5\n");
         return EXIT_FAILURE;
     }
+    hifs_sql_disable_runtime(); /* Install before any legacy worker/SQL connection. */
     struct hg_cluster_bootstrap bootstrap;const uint8_t *group=NULL;
     if(cfg->mode==HG_MODE_CLUSTER_TEST) {
         int error=hg_cluster_load(cfg,&bootstrap);

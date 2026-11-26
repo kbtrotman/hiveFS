@@ -1,5 +1,6 @@
 
 
+#include "../common/hive_common_sql_policy.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -3156,6 +3157,7 @@ static int hive_seg_setup_workers(void)
 
 int hive_recieve_data_plane(void)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return -EOPNOTSUPP; }
     bool expected = false;
     if (!atomic_compare_exchange_strong_explicit(&g_seg_started,
                                                  &expected,
@@ -3228,6 +3230,7 @@ void hive_segmentation_shutdown(void)
 
 int hive_seg_submit_single(const struct hive_seg_single_request *req)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return -EOPNOTSUPP; }
     if (!req || !req->block)
         return -EINVAL;
     if (!atomic_load(&g_seg_started))
@@ -3245,6 +3248,7 @@ int hive_seg_submit_single(const struct hive_seg_single_request *req)
 
 int hive_seg_submit_contig(const struct hive_seg_contig_request *req)
 {
+    if(hifs_sql_runtime_blocked()) {errno=EOPNOTSUPP;return -EOPNOTSUPP;}
     if (!req || !req->blocks || req->block_count == 0)
         return -EINVAL;
     if (!atomic_load(&g_seg_started))

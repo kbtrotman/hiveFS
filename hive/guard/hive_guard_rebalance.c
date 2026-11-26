@@ -13,6 +13,7 @@
  * node removal and re-balance, or other change.
  */
 
+#include "../common/hive_common_sql_policy.h"
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
@@ -637,6 +638,7 @@ static uint64_t hg_bytes_needed_for_threshold(const struct hg_node_balance_info 
 
 int hg_rebal_on_node_add(uint32_t new_node_id)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return -EOPNOTSUPP; }
 	if (new_node_id == 0)
 		return -EINVAL;
 
@@ -731,6 +733,7 @@ int hg_rebal_on_node_add(uint32_t new_node_id)
 
 int hg_rebal_on_node_remove(uint32_t removed_node_id)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return -EOPNOTSUPP; }
 	if (removed_node_id == 0)
 		return -EINVAL;
 
@@ -826,6 +829,7 @@ int hg_rebal_on_node_remove(uint32_t removed_node_id)
 
 int hg_rebal_fix_hotspots(double high_water_pct, double low_water_pct)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return -EOPNOTSUPP; }
 	const struct hg_rebalance_policy *policy = hg_rebalance_get_policy();
 	double high = (high_water_pct > 0.0)
 			      ? hg_normalize_pct(high_water_pct)

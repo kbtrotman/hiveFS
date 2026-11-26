@@ -7,6 +7,7 @@
  *
  */
 
+#include "../common/hive_common_sql_policy.h"
 #include <arpa/inet.h>
 #include <stdlib.h>
 #include <endian.h>
@@ -115,7 +116,7 @@ static MYSQL *hifs_metadata_open_connection(void)
 
 	if (!conn)
 		return NULL;
-	if (!mysql_real_connect(conn,
+	if (!hifs_sql_real_connect(conn,
 				DB_HOST,
 				DB_USER,
 				DB_PASS,
@@ -137,7 +138,7 @@ static bool hifs_metadata_execute_sql(MYSQL *conn,
 {
 	if (!conn || !sql)
 		return false;
-	if (mysql_real_query(conn, sql, (unsigned long)len) != 0)
+	if (hifs_sql_real_query(conn, sql, (unsigned long)len) != 0)
 		return false;
 
 	if (mysql_field_count(conn) == 0)
@@ -253,6 +254,7 @@ static bool hifs_metadata_worker_start_locked(void)
 
 bool hifs_metadata_async_execute(const char *sql_string)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return false; }
 	if (!sql_string || !sql_string[0])
 		return false;
 
@@ -328,6 +330,7 @@ bool hifs_persist_cluster_record(uint64_t cluster_id,
 				 const char *cluster_desc,
 				 uint16_t min_nodes)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return false; }
 	init_hive_link();
 	if (!sqldb.sql_init || !sqldb.conn) {
 		fprintf(stderr, "cluster_config: MariaDB connection not available\n");
@@ -374,7 +377,7 @@ bool hifs_persist_cluster_record(uint64_t cluster_id,
 		return false;
 	}
 
-	if (mysql_real_query(sqldb.conn, sql_query, (unsigned long)written) != 0) {
+	if (hifs_sql_real_query(sqldb.conn, sql_query, (unsigned long)written) != 0) {
 		fprintf(stderr, "cluster_config: SQL failed: %s\n",
 			mysql_error(sqldb.conn));
 		return false;
@@ -1113,6 +1116,7 @@ bool hifs_store_block_to_stripe_locations(uint64_t volume_id, uint64_t block_no,
                                           uint8_t hash_algo, const uint8_t hash[HIFS_BLOCK_HASH_SIZE],
                                           const struct stripe_location *locations, size_t count)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return false; }
 	char sql_query[MAX_QUERY_SIZE];
 	char hash_hex[HIFS_BLOCK_HASH_SIZE * 2 + 1];
 	size_t used = 0;
@@ -1180,24 +1184,25 @@ bool hifs_store_block_to_stripe_locations(uint64_t volume_id, uint64_t block_no,
 
 int hg_sql_snapshot_take(MYSQL *db, uint64_t snap_id, uint64_t snap_index)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return -EOPNOTSUPP; }
 	if (!db) {
 		hifs_warning("hg_sql_snapshot_take: missing database handle");
 		return -EINVAL;
 	}
 
-	if (mysql_query(db, SQL_RAFT_SNAPSHOT_TABLE_DDL) != 0) {
+	if (hifs_sql_query(db, SQL_RAFT_SNAPSHOT_TABLE_DDL) != 0) {
 		hifs_warning("hg_sql_snapshot_take: unable to ensure snapshot table: %s",
 			     mysql_error(db));
 		return -EIO;
 	}
 
-	if (mysql_query(db, SQL_RAFT_SNAPSHOT_ISOLATION_REPEATABLE_READ) != 0) {
+	if (hifs_sql_query(db, SQL_RAFT_SNAPSHOT_ISOLATION_REPEATABLE_READ) != 0) {
 		hifs_warning("hg_sql_snapshot_take: failed to set isolation level: %s",
 			     mysql_error(db));
 		return -EIO;
 	}
 
-	if (mysql_query(db, SQL_RAFT_SNAPSHOT_START_CONSISTENT) != 0) {
+	if (hifs_sql_query(db, SQL_RAFT_SNAPSHOT_START_CONSISTENT) != 0) {
 		hifs_warning("hg_sql_snapshot_take: failed to start snapshot transaction: %s",
 			     mysql_error(db));
 		return -EIO;
@@ -1210,16 +1215,16 @@ int hg_sql_snapshot_take(MYSQL *db, uint64_t snap_id, uint64_t snap_index)
 		       (unsigned long long)snap_id,
 		       (unsigned long long)snap_index);
 
-	if (mysql_query(db, insert_sql) != 0) {
+	if (hifs_sql_query(db, insert_sql) != 0) {
 		hifs_warning("hg_sql_snapshot_take: failed to persist snapshot marker: %s",
 			     mysql_error(db));
-		mysql_rollback(db);
+		hifs_sql_rollback(db);
 		return -EIO;
 	}
 
-	if (mysql_commit(db) != 0) {
+	if (hifs_sql_commit(db) != 0) {
 		hifs_warning("hg_sql_snapshot_take: commit failed: %s", mysql_error(db));
-		mysql_rollback(db);
+		hifs_sql_rollback(db);
 		return -EIO;
 	}
 
@@ -1379,6 +1384,7 @@ int hg_sql_snapshot_create_artifact(const char *snapshot_dir,
                                    char *out_path,
                                    size_t out_path_sz)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return -EOPNOTSUPP; }
     if (!mysqldump_path || !mysql_defaults_file || !db_name || !out_path)
         return -EINVAL;
 
@@ -1468,6 +1474,7 @@ int hg_sql_snapshot_restore_artifact(const char *snapshot_dir,
                                    char *out_path,
                                    size_t out_path_sz)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return -EOPNOTSUPP; }
     if (!mysqldump_path || !mysql_defaults_file || !db_name || !out_path)
         return -EINVAL;
 
@@ -1664,6 +1671,7 @@ hg_sql_token_metadata_make_id(const struct hive_guard_token_metadata *meta)
 
 int hg_sql_update_token_entry(const struct hive_guard_token_metadata *meta)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return -EOPNOTSUPP; }
 	if (!meta || meta->bootstrap_token[0] == '\0')
 		return -EINVAL;
 
@@ -1723,7 +1731,7 @@ int hg_sql_update_token_entry(const struct hive_guard_token_metadata *meta)
 	if (written < 0 || (size_t)written >= sizeof(sql))
 		return -ENOSPC;
 
-	if (mysql_query(db, sql) != 0) {
+	if (hifs_sql_query(db, sql) != 0) {
 		hifs_warning("hg_sql_update_token_entry: token upsert failed: %s",
 			     mysql_error(db));
 		return -EIO;
@@ -1734,6 +1742,7 @@ int hg_sql_update_token_entry(const struct hive_guard_token_metadata *meta)
 
 int hg_sql_delete_token_entry(const char *token_value)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return -EOPNOTSUPP; }
 	if (!token_value || token_value[0] == '\0')
 		return -EINVAL;
 
@@ -1756,7 +1765,7 @@ int hg_sql_delete_token_entry(const char *token_value)
 	if (written < 0 || (size_t)written >= sizeof(sql))
 		return -ENOSPC;
 
-	if (mysql_query(db, sql) != 0) {
+	if (hifs_sql_query(db, sql) != 0) {
 		hifs_warning("hg_sql_delete_token_entry: delete failed: %s",
 			     mysql_error(db));
 		return -EIO;
@@ -2154,7 +2163,7 @@ static int hg_sql_setting_build_value_sql(MYSQL *db,
 
 static int hg_sql_settings_ensure_row(MYSQL *db)
 {
-	if (mysql_query(db, SQL_HG_SETTINGS_INSERT_DEFAULT_ROW) != 0) {
+	if (hifs_sql_query(db, SQL_HG_SETTINGS_INSERT_DEFAULT_ROW) != 0) {
 		hifs_warning("hg_sql_store_cluster_setting: unable to ensure settings row: %s",
 			     mysql_error(db));
 		return -EIO;
@@ -2164,6 +2173,7 @@ static int hg_sql_settings_ensure_row(MYSQL *db)
 
 int hg_sql_store_cluster_setting(const struct RaftClusterSetting *setting)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return -EOPNOTSUPP; }
 	if (!setting || !setting->key[0])
 		return -EINVAL;
 
@@ -2201,7 +2211,7 @@ int hg_sql_store_cluster_setting(const struct RaftClusterSetting *setting)
 	if (written < 0 || (size_t)written >= sizeof(query))
 		return -ENOSPC;
 
-	if (mysql_query(db, query) != 0) {
+	if (hifs_sql_query(db, query) != 0) {
 		hifs_warning("hg_sql_store_cluster_setting: update failed for '%s': %s",
 			     setting->key,
 			     mysql_error(db));

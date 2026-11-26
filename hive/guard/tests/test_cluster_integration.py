@@ -37,6 +37,7 @@ class RaftNetwork:
         tasks=[]
         try:
             preamble=await asyncio.wait_for(reader.readexactly(24),5)
+            self.native_protocol=struct.unpack('<QQQ',preamble)[0]
             # libraft 0.22.1's native TCP handshake: three little-endian u64s.
             _,source,_=struct.unpack('<QQQ',preamble)
             if source in self.isolated or target in self.isolated:

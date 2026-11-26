@@ -1394,7 +1394,7 @@ static bool hg_stats_check_table_schema(const char *table_name,
 		return false;
 	}
 
-	if (mysql_real_query(sqldb.conn, sql, (unsigned long)written) != 0) {
+	if (hifs_sql_real_query(sqldb.conn, sql, (unsigned long)written) != 0) {
 		hifs_warning("stats schema query failed for %s: %s",
 			     table_name, mysql_error(sqldb.conn));
 		return false;

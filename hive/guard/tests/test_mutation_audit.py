@@ -1,0 +1,37 @@
+"""Fail closed when a new raw persistence sink or opcode escapes the inventory."""
+from pathlib import Path
+import re
+root=Path(__file__).resolve().parents[2]
+raw_sql=re.compile(r'\bmysql_(?:query|real_query|real_connect|commit|rollback|stmt_execute)\s*\(')
+raw_kv=re.compile(r'\brocksdb_(?:put|delete|write|merge)\s*\(')
+for directory in ('guard','common'):
+    for source in (root/directory).glob('*.c'):
+        text=source.read_text()
+        assert not raw_sql.search(text) or source.name=='hive_common_sql_policy.c',source
+        assert not raw_kv.search(text) or source.name in ('hive_guard_kv.c','hive_guard_txn.c'),source
+codec=(root/'guard/hive_guard_raft_opcodes.def').read_text()
+policy=(root/'guard/hive_guard_mutations.def').read_text()
+ops=set(re.findall(r'^HG_RAFT_OPCODE\((\w+),',codec,re.M))
+classified=re.findall(r'^HG_MUTATION\((\w+),',policy,re.M)
+assert len(classified)==len(set(classified)) and set(classified)==ops
+schema=(root/'guard/sql/make_hive.sql').read_text()
+inventory=(root/'guard/MUTATION_INVENTORY.md').read_text()
+for name in re.findall(r'CREATE TABLE IF NOT EXISTS\s+(\w+)',schema):
+    assert name in inventory,name
+assert 'No arbitrary-key transaction API' in inventory
+print('PASS raw SQL/KV sink accounting, every opcode classified and every declared SQL table inventoried')
+
+# Pin every raw RocksDB write to its reviewed owning function, not just a file.
+for filename,allowed in {
+    'hive_guard_kv.c':{'hg_kv_legacy_commit','hg_kv_alloc_estripe_id','hg_kv_put_estripe_chunk','get_next_auto_increment_id'},
+    'hive_guard_txn.c':{'persist'},
+}.items():
+    source=(root/'guard'/filename).read_text()
+    definitions=list(re.finditer(r'(?m)^(?:static\s+)?(?:inline\s+)?(?:[A-Za-z_]\w*\s+)+\**([A-Za-z_]\w*)\s*\([^;{}]*\)\s*\{',source))
+    owners=set()
+    for sink in raw_kv.finditer(source):
+        prior=[definition for definition in definitions if definition.start()<sink.start()]
+        assert prior,(filename,sink.start())
+        owners.add(prior[-1].group(1))
+    assert owners==allowed,(filename,owners,allowed)
+print('PASS every raw RocksDB write remains in its reviewed transactional or local/legacy-fenced owner')

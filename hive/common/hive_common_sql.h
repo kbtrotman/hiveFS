@@ -15,6 +15,7 @@
 
 #pragma once
 
+#include "hive_common_sql_policy.h"
 #include <mysql.h>
 #include <stdbool.h>
 #include <stddef.h>

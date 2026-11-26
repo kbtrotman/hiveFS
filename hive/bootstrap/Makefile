@@ -27,7 +27,7 @@ UV_LIB := /usr/lib
 # ---- Sources ----
 SRCS_C  := hive_bootstrap.c hive_bootstrap_sock.c \
            hive_bootstrap_metadata_stub.c \
-           ../common/hive_common_sql.c ../common/hive_common_sock.c ../common/hive_common_config.c
+           ../common/hive_common_sql.c ../common/hive_common_sock.c ../common/hive_common_config.c ../common/hive_common_sql_policy.c
 
 
 OBJS_C  := $(SRCS_C:.c=.o)

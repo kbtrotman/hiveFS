@@ -36,7 +36,7 @@ UV_LIB := /usr/lib
 
 # ---- Sources ----
 LOCAL_SRCS_C := $(sort $(wildcard *.c))
-COMMON_SRCS_C := ../common/hive_common_sql.c ../common/hive_common_sock.c ../common/hive_common_config.c
+COMMON_SRCS_C := ../common/hive_common_sql.c ../common/hive_common_sock.c ../common/hive_common_config.c ../common/hive_common_sql_policy.c
 
 SRCS_C := $(LOCAL_SRCS_C) $(COMMON_SRCS_C)
 LINK_SRCS_C := $(LOCAL_SRCS_C) $(COMMON_SRCS_C)
@@ -124,3 +124,7 @@ test-raft-integration: $(MAIN)
 .PHONY: test-cluster
 test-cluster: $(MAIN)
 	bash tests/run_cluster_tests.sh
+
+.PHONY: test-metadata-routing
+test-metadata-routing: $(MAIN)
+	bash tests/run_metadata_routing_tests.sh

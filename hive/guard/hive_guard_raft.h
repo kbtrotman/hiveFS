@@ -335,6 +335,23 @@ struct RaftSettingTxn {
     struct RaftClusterSetting setting;
 };
 
+#define HG_SETTING_EDITS_MAX 4u
+enum hg_setting_action { HG_SETTING_PUT=1, HG_SETTING_DELETE=2 };
+enum hg_setting_condition { HG_SETTING_ANY, HG_SETTING_ABSENT, HG_SETTING_MATCH, HG_SETTING_EXISTS };
+struct RaftSettingEdit {
+    uint8_t action, condition;
+    char key[HG_CLUSTER_SETTING_KEY_MAX];
+    char value[HG_CLUSTER_SETTING_VALUE_MAX];
+    char expected[HG_CLUSTER_SETTING_VALUE_MAX];
+};
+struct RaftSettingsTxn {
+    uint16_t request_length;
+    uint8_t request[128];
+    uint64_t cluster_id;
+    uint8_t count;
+    struct RaftSettingEdit edits[HG_SETTING_EDITS_MAX];
+};
+
 struct RaftCmd {
     uint8_t op_type;
     uint8_t reserved[3];
@@ -350,6 +367,7 @@ struct RaftCmd {
         struct RaftSessionCleanup session_cleanup;
         struct RaftClusterSetting setting;
         struct RaftSettingTxn setting_txn;
+        struct RaftSettingsTxn settings_txn;
         struct RaftClusterCert  cluster_cert;
         struct RaftClusterAudit cluster_audit;
         struct RaftJoinSec join_sec;

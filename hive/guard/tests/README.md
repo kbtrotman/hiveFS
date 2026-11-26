@@ -1,3 +1,21 @@
+## Typed metadata routing and mutation fences (Stage 0 Commit 6)
+
+```sh
+make -C hive/guard test-metadata-routing
+SANITIZE=1 bash hive/guard/tests/run_metadata_routing_tests.sh
+```
+
+Ten routing tests use real libraft and RocksDB for supported guard-admin settings
+batches: atomic put/delete/conditions, concurrent conflicts, retries/restart,
+leader/follower storage failures, quorum loss, committed-unapplied recovery, retained
+physical data and protocol-v1 peer rejection. Namespace/rename/publication and SQL
+projection/reconciliation remain unsupported and are tested for rejection, not
+simulated success. A real-RocksDB C harness tests direct-write/side-effect fences;
+SQL sentinels prove blocked calls never reach the client library/server. Static
+checks account for every raw SQL/KV sink, opcode disposition and declared SQL table.
+See [MUTATION_INVENTORY.md](../MUTATION_INVENTORY.md) and
+[METADATA_ROUTING.md](../METADATA_ROUTING.md) for the scope and remaining blockers.
+
 ## Real multi-node cluster tests (Stage 0 Commit 5)
 
 ```sh

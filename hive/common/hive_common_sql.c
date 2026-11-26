@@ -13,6 +13,7 @@
   * 
   */
 
+#include "hive_common_sql_policy.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <limits.h>
@@ -349,6 +350,7 @@ static MYSQL_RES *hifs_execute_sql(const char *sql_string)
 
 void init_hive_link(void)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return; }
 	if (sqldb.sql_init)
 		return;
 
@@ -358,7 +360,7 @@ void init_hive_link(void)
 		return;
 	}
 
-	if (!mysql_real_connect(sqldb.conn,
+	if (!hifs_sql_real_connect(sqldb.conn,
 				DB_HOST,
 				DB_USER,
 				DB_PASS,
@@ -680,6 +682,7 @@ bool hifs_get_local_node_identity(struct hive_storage_node *node)
 
 bool hifs_execute_query(const char *sql, MYSQL_RES **out_res)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; if(out_res)*out_res=NULL; return false; }
 	if (!sqldb.sql_init || !sqldb.conn) {
 		hifs_err("MariaDB connection is not initialised\n");
 		if (out_res)
@@ -694,7 +697,7 @@ bool hifs_execute_query(const char *sql, MYSQL_RES **out_res)
 
 	hifs_debug("SQL query is [%s]", sql);
 
-	if (mysql_query(sqldb.conn, sql) != 0) {
+	if (hifs_sql_query(sqldb.conn, sql) != 0) {
 		hifs_err("SQL execution failed: %s\n", mysql_error(sqldb.conn));
 		if (out_res)
 			*out_res = NULL;
@@ -745,6 +748,7 @@ bool hifs_persist_storage_node(uint64_t node_id,
 			       const char *node_address,
 			       uint16_t node_port)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return false; }
 	static struct {
 		uint64_t node_id;
 		char address[64];
@@ -828,7 +832,7 @@ static uint64_t lookup_existing_node_id_sql(const char *uid, const char *serial)
 	if (written < 0 || (size_t)written >= sizeof(sql))
 		return 0;
 
-	if (mysql_real_query(sqldb.conn, sql, (unsigned long)written) != 0) {
+	if (hifs_sql_real_query(sqldb.conn, sql, (unsigned long)written) != 0) {
 		fprintf(stderr, "bootstrap: node lookup failed: %s\n",
 			mysql_error(sqldb.conn));
 		return 0;
@@ -860,7 +864,7 @@ static uint64_t lookup_highest_node_id_sql(void)
 
 	const char sql[] = SQL_STORAGE_NODE_MAX_ID_SELECT;
 
-	if (mysql_real_query(sqldb.conn, sql, (unsigned long)strlen(sql)) != 0) {
+	if (hifs_sql_real_query(sqldb.conn, sql, (unsigned long)strlen(sql)) != 0) {
 		fprintf(stderr, "bootstrap: highest node lookup failed: %s\n",
 			mysql_error(sqldb.conn));
 		return 0;
@@ -891,6 +895,7 @@ static bool update_storage_node_row_common(uint64_t cluster_id,
 					   int version,
 					   int patch)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return false; }
 	if (!sqldb.conn || !local || node_id == 0)
 		return false;
 
@@ -952,6 +957,7 @@ int hifs_update_node_for_add(struct hive_bootstrap_config *config,
 			     bool is_node_join_request,
 			     uint64_t requested_node_id)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return -EOPNOTSUPP; }
 	if (!config || !local)
 		return -1;
 

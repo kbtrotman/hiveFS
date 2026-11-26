@@ -1,4 +1,4 @@
-# Multi-node cluster-test mode (Stage 0 Commit 5)
+# Multi-node cluster-test mode (Stage 0 Commits 5–6)
 
 Cluster-test and single-node development use the same installed C libraft 0.22.1
 adapter, HGRC codec, deterministic FSM, RocksDB transaction engine, idempotency
@@ -110,7 +110,10 @@ store mixing or shared checkpoint directories. Development's accepted v1 binding
 files and its persisted metadata formats remain unchanged and recover directly.
 
 After libraft's own TCP handshake, cluster-test peers exchange a 40-byte preface:
-`HGRP`, BE version u16=1, reserved u16=0, 32-byte manifest digest. The wrapper checks
+`HGRP`, BE version u16=2, reserved u16=0, 32-byte manifest digest.
+Commit 5 used version 1. Commit 6 rejects those peers before message delivery
+because opcode 54 is new; upgrade all members together without reinitialization.
+See [METADATA_ROUTING.md](METADATA_ROUTING.md). The wrapper checks
 configured peer ID/address and the full preface before passing streams to libraft.
 A different cluster ID, topology, or genesis incarnation cannot exchange Raft
 votes/log messages. Timeouts, partial/malformed prefaces and connection closure are

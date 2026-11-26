@@ -1,6 +1,7 @@
 /* libraft 0.22.1 legacy FSM adapter; no alternate consensus implementation. */
 #include "hive_guard_consensus.h"
 #include "hive_guard_raft_codec.h"
+#include "hive_guard_metadata.h"
 #include "hive_guard_kv.h"
 #include <raft.h>
 #include <raft/uv.h>
@@ -95,33 +96,9 @@ static _Noreturn void fatal(const char *reason, int rc, uint64_t index)
 }
 
 static bool supported(const struct RaftCmd *cmd)
-{
-    return cmd->op_type == HG_OP_PUT_SETTING_TXN &&
-        cmd->u.setting_txn.setting.cluster_id == c.cluster &&
-        hg_guard_setting_key_is_valid(cmd->u.setting_txn.setting.key) &&
-        hg_guard_setting_value_is_valid(cmd->u.setting_txn.setting.value);
-}
-
-static size_t setting_key(const char *name, uint8_t key[80])
-{
-    /* New namespace only: gs, schema u16=1, cluster u64, name u16+bytes. */
-    size_t n = strlen(name);
-    key[0] = 'g'; key[1] = 's'; key[2] = 0; key[3] = 1;
-    for (unsigned i = 0; i < 8; ++i) key[4+i] = c.cluster >> (56-8*i);
-    key[12] = 0; key[13] = n;
-    memcpy(key+14, name, n);
-    return n+14;
-}
-
-static int begin(const struct RaftCmd *cmd, struct hg_meta_position pos,
-                 const void *bytes, size_t length, struct hg_meta_txn **tx)
-{
-    uint8_t scope[10] = {'g', 's'};
-    for (unsigned i = 0; i < 8; ++i) scope[2+i] = c.cluster >> (56-8*i);
-    const struct RaftSettingTxn *s = &cmd->u.setting_txn;
-    struct hg_meta_identity identity = {scope, sizeof(scope), s->request, s->request_length};
-    return hg_meta_txn_begin(pos, &identity, bytes, length, tx);
-}
+{ return hg_mutation_valid(cmd,c.cluster); }
+static size_t setting_key(const char *name,uint8_t key[80])
+{ return hg_setting_key(c.cluster,name,key); }
 
 /* Public libraft trail records map actual entry indexes to their terms. This
  * adapter is version-pinned; no synthetic mutation counter or current-term guess. */
@@ -164,18 +141,11 @@ static int apply(struct raft_fsm *fsm, const struct raft_buffer *buf, void **out
     int rc = decode_entry(buf, &cmd, &canonical_length);
     if (rc || !supported(&cmd)) fatal("unsupported committed command", rc ? rc : -EOPNOTSUPP, pos.index);
     struct hg_meta_txn *tx = NULL;
-    rc = begin(&cmd, pos, buf->base, canonical_length, &tx);
+    rc = hg_mutation_begin(&cmd, pos, buf->base, canonical_length, &tx);
     if (rc < 0) fatal("transaction begin", rc, pos.index);
-    if (rc == HG_META_NEW) {
-        uint8_t key[80], value[HG_CLUSTER_SETTING_VALUE_MAX+8];
-        const char *s = cmd.u.setting_txn.setting.value;
-        size_t n = strlen(s), k = setting_key(cmd.u.setting_txn.setting.key, key);
-        memcpy(value, "HGSV", 4); value[4] = 0; value[5] = 1;
-        value[6] = n >> 8; value[7] = n;
-        memcpy(value+8, s, n);
-        rc = hg_meta_txn_put(tx, key, k, value, n+8);
-        if (!rc) rc = hg_meta_txn_set_result(tx, HG_META_OK, s, n);
-        if (rc) { hg_meta_txn_abort(&tx); fatal("transaction construction", rc, pos.index); }
+    if(rc==HG_META_NEW) {
+        rc=hg_mutation_stage(&cmd,tx);
+        if(rc){hg_meta_txn_abort(&tx);fatal("typed metadata staging",rc,pos.index);}
     }
     event("before_rocksdb", pos.index);
     struct hg_meta_result result;
@@ -247,7 +217,7 @@ static int load(struct raft_io *io, raft_term *term, raft_id *vote,
         }
         if (index <= durable.index) {
             struct hg_meta_txn *tx = NULL;
-            rc = begin(&cmd, (struct hg_meta_position){e->term,index}, e->buf.base, canonical_length, &tx);
+            rc = hg_mutation_begin(&cmd, (struct hg_meta_position){e->term,index}, e->buf.base, canonical_length, &tx);
             hg_meta_txn_abort(&tx);
             if (rc != HG_META_REPLAY && rc != HG_META_CONFLICT) {
                 fprintf(stderr, "hive_guard: durable metadata/Raft receipt mismatch\n"); _exit(75);

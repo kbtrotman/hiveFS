@@ -7,6 +7,7 @@
  *
  */
 
+#include "../common/hive_common_sql_policy.h"
 #include "hive_guard_sock.h"
 
 #include <errno.h>
@@ -96,6 +97,7 @@ int hive_guard_apply_setting_update(const char *key,
 				    const char *value,
 				    bool via_raft)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return -EOPNOTSUPP; }
 	if (!hg_guard_setting_key_is_valid(key) ||
 	    !hg_guard_setting_value_is_valid(value)) {
 		return -EINVAL;
@@ -270,6 +272,7 @@ int hive_guard_request_node_cert(const struct hive_storage_node *node,
 				 const char *csr_path,
 				 const char *cert_path)
 {
+    if(hifs_sql_runtime_blocked()) {errno=EOPNOTSUPP;return -EOPNOTSUPP;}
 	if (!node || !key_path || !csr_path || !cert_path)
 		return -1;
 
@@ -337,6 +340,7 @@ int hive_guard_request_node_cert(const struct hive_storage_node *node,
 
 int hive_guard_distribute_node_tokens(const struct hive_guard_join_context *ctx)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return -EOPNOTSUPP; }
 	char *token = NULL;
 	char *pub_key = NULL;
 	char *pub_field = NULL;
@@ -363,7 +367,7 @@ int hive_guard_distribute_node_tokens(const struct hive_guard_join_context *ctx)
 			       uid_sql);
 	if (written < 0 || (size_t)written >= sizeof(sql))
 		goto cleanup;
-	if (mysql_real_query(sqldb.conn, sql, (unsigned long)written) != 0) {
+	if (hifs_sql_real_query(sqldb.conn, sql, (unsigned long)written) != 0) {
 		fprintf(stderr,
 			"hive_guard_sock: failed to fetch node join token: %s\n",
 			mysql_error(sqldb.conn));
@@ -394,7 +398,7 @@ int hive_guard_distribute_node_tokens(const struct hive_guard_join_context *ctx)
 			   uid_sql);
 	if (written < 0 || (size_t)written >= sizeof(sql))
 		goto cleanup;
-	if (mysql_real_query(sqldb.conn, sql, (unsigned long)written) != 0) {
+	if (hifs_sql_real_query(sqldb.conn, sql, (unsigned long)written) != 0) {
 		fprintf(stderr,
 			"hive_guard_sock: failed to fetch node public key: %s\n",
 			mysql_error(sqldb.conn));
@@ -597,6 +601,7 @@ cleanup:
 
 int hive_guard_apply_storage_node_update(const struct hive_guard_storage_update_cmd *cmd)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return -EOPNOTSUPP; }
 	if (!cmd)
 		return -EINVAL;
 
@@ -1015,6 +1020,7 @@ static int guard_sock_handle_cluster_join(const struct hive_guard_sock_cluster_j
 
 int guard_sock_handle_cluster_init(const struct hive_guard_sock_join_sec *req)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return -EOPNOTSUPP; }
 	struct hive_storage_node local;
 	char raft_log_path[sizeof(HIVE_GUARD_RAFT_DIR) + 16];
 	int log_fd;
@@ -1180,6 +1186,7 @@ static int guard_sock_handle_join_sec(const struct hive_guard_sock_join_sec *req
 
 int hive_guard_apply_join_sec(const struct hive_guard_sock_join_sec *req)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return -EOPNOTSUPP; }
 	if (!req)
 		return -EINVAL;
 	return guard_sock_handle_join_sec(req);
@@ -1611,6 +1618,7 @@ static void *hive_guard_sock_thread_main(void *arg)
 
 int hive_guard_sock_start(void)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return -EOPNOTSUPP; }
 	if (g_guard_sock_thread_running)
 		return 0;
 

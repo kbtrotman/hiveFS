@@ -311,6 +311,26 @@ static int payload(struct cursor *c, struct RaftCmd *cmd)
         if (!c->encode) j->raft_replay = (int32_t)replay;
         return 0;
     }
+    case HG_OP_SETTINGS_TXN: {
+        struct RaftSettingsTxn *t=&cmd->u.settings_txn;
+        U16(t->request_length);
+        if(!t->request_length || t->request_length>sizeof(t->request))return -EINVAL;
+        TRY(blob(c,t->request,t->request_length));U64(t->cluster_id);U8(t->count);
+        if(!t->cluster_id || !t->count || t->count>HG_SETTING_EDITS_MAX)return -EINVAL;
+        char previous[HG_CLUSTER_SETTING_KEY_MAX]={0};
+        for(unsigned i=0;i<t->count && i<HG_SETTING_EDITS_MAX;++i) {
+            struct RaftSettingEdit *e=&t->edits[i];
+            U8(e->action);U8(e->condition);TEXT(e->key);
+            if((e->action!=HG_SETTING_PUT && e->action!=HG_SETTING_DELETE) || e->condition>HG_SETTING_EXISTS ||
+                !e->key[0] || (i && strcmp(previous,e->key)>=0))return -EINVAL;
+            memcpy(previous,e->key,sizeof(previous));
+            if(e->action==HG_SETTING_PUT) { TEXT(e->value); }
+            else if(e->value[0])return -EINVAL;
+            if(e->condition==HG_SETTING_MATCH) { TEXT(e->expected); }
+            else if(e->expected[0])return -EINVAL;
+        }
+        return 0;
+    }
     case HG_OP_PUT_SETTING_TXN: {
         struct RaftSettingTxn *t = &cmd->u.setting_txn;
         U16(t->request_length);

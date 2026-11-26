@@ -7,6 +7,7 @@
  *
  */
 
+#include "../common/hive_common_sql_policy.h"
 #include "hive_guard_quota.h"
 
 #include <errno.h>
@@ -270,7 +271,7 @@ static MYSQL *hg_quota_open_db(void)
     if (!db)
         return NULL;
 
-    if (!mysql_real_connect(db, DB_HOST, DB_USER, DB_PASS, DB_NAME,
+    if (!hifs_sql_real_connect(db, DB_HOST, DB_USER, DB_PASS, DB_NAME,
                             DB_PORT, DB_SOCKET, DB_FLAGS)) {
         hifs_warning("hg_quota: DB connect failed: %s", mysql_error(db));
         mysql_close(db);
@@ -294,7 +295,7 @@ static int hg_quota_load_table_from_db(hg_quota_table_t *table)
     if (!db)
         return -EIO;
 
-    if (mysql_query(db, sql) != 0) {
+    if (hifs_sql_query(db, sql) != 0) {
         hifs_warning("hg_quota: load query failed: %s", mysql_error(db));
         mysql_close(db);
         return -EIO;
@@ -502,6 +503,7 @@ static bool hg_quota_compose_id(char *dst, size_t dst_sz, const char *primary, c
 
 void hg_quota_init(void)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return; }
     pthread_mutex_lock(&g_quota_refresh_mutex);
     if (g_quota_initialized) {
         pthread_mutex_unlock(&g_quota_refresh_mutex);
@@ -555,6 +557,7 @@ void hg_quota_shutdown(void)
 
 int hg_quota_set_layer(hg_quota_layer_t layer, const char *identifier, const hg_quota_limits_t *limits)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return -EOPNOTSUPP; }
     if (!hg_quota_layer_valid(layer) || !identifier || !*identifier || !limits)
         return -EINVAL;
 
@@ -569,6 +572,7 @@ int hg_quota_set_layer(hg_quota_layer_t layer, const char *identifier, const hg_
 
 int hg_quota_remove_layer(hg_quota_layer_t layer, const char *identifier)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return -EOPNOTSUPP; }
     if (!hg_quota_layer_valid(layer) || !identifier || !*identifier)
         return -EINVAL;
 

@@ -17,6 +17,7 @@
  * higher-level op dispatch and lease state model.
  */
 
+#include "../common/hive_common_sql_policy.h"
 #include "hive_guard_leasing.h"
 #include "hive_guard_raft.h"
 #include "hive_guard.h"
@@ -882,6 +883,7 @@ static int handle_lease_release(int fd, const char *key, uint64_t token, uint32_
 
 int hg_leasing_apply_lease_make(const struct RaftLeaseCommand *cmd)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return -EOPNOTSUPP; }
     if (!cmd || cmd->key[0] == '\0')
         return -EINVAL;
 
@@ -916,6 +918,7 @@ int hg_leasing_apply_lease_make(const struct RaftLeaseCommand *cmd)
 
 int hg_leasing_apply_lease_renew(const struct RaftLeaseCommand *cmd)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return -EOPNOTSUPP; }
     if (!cmd || cmd->key[0] == '\0')
         return -EINVAL;
 
@@ -940,6 +943,7 @@ int hg_leasing_apply_lease_renew(const struct RaftLeaseCommand *cmd)
 
 int hg_leasing_apply_lease_release(const struct RaftLeaseCommand *cmd)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return -EOPNOTSUPP; }
     if (!cmd || cmd->key[0] == '\0')
         return -EINVAL;
 
@@ -1271,6 +1275,7 @@ static void *listener_thread(void *arg)
 
 int hg_leasing_start(const hg_leasing_config_t *cfg, const hg_leasing_hooks_t *hooks)
 {
+    if(hifs_sql_runtime_blocked()) { errno=EOPNOTSUPP; return -EOPNOTSUPP; }
     if (hooks) {
         memset(&g_hooks, 0, sizeof(g_hooks));
         g_hooks = *hooks;

@@ -58,6 +58,15 @@ static void sample_command(struct RaftCmd *cmd, uint8_t opcode)
     cmd->op_type = opcode;
     uint64_t seed = UINT64_C(0x0102030405060708);
     switch (opcode) {
+    case HG_OP_SETTINGS_TXN:
+        cmd->u.settings_txn.request_length=6;memcpy(cmd->u.settings_txn.request,"sample",6);
+        cmd->u.settings_txn.cluster_id=1;cmd->u.settings_txn.count=2;
+        cmd->u.settings_txn.edits[0].action=HG_SETTING_PUT;
+        cmd->u.settings_txn.edits[0].condition=HG_SETTING_ABSENT;
+        strcpy(cmd->u.settings_txn.edits[0].key,"alpha");strcpy(cmd->u.settings_txn.edits[0].value,"value");
+        cmd->u.settings_txn.edits[1].action=HG_SETTING_DELETE;
+        cmd->u.settings_txn.edits[1].condition=HG_SETTING_MATCH;
+        strcpy(cmd->u.settings_txn.edits[1].key,"zeta");strcpy(cmd->u.settings_txn.edits[1].expected,"before");break;
     case HG_OP_PUT_SETTING_TXN:
         cmd->u.setting_txn.request_length = 6;
         memcpy(cmd->u.setting_txn.request, "sample", 6);

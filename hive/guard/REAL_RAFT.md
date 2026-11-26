@@ -189,3 +189,10 @@ while `stored,committed >= failed_index`. Installed libraft/RocksDB themselves a
 real, prebuilt shared libraries; sanitizers instrument repository code, not those
 shared libraries. Faults model process termination and uncertain write outcomes,
 not destructive media loss or a power-cut guarantee on an arbitrary filesystem.
+
+## Commit 6 typed routing
+
+[METADATA_ROUTING.md](METADATA_ROUTING.md) centralizes supported guard-admin
+settings and adds conditional multi-key transactions. The [mutation inventory](MUTATION_INVENTORY.md)
+records disabled filesystem and SQL/security paths; no namespace or legacy SQL
+ownership conversion is implied. Development v1 stores retain their format.

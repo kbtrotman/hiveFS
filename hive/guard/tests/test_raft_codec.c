@@ -25,7 +25,7 @@ static void bad(const void *bytes, size_t length, int expected)
 
 static void roundtrips(bool vectors)
 {
-    assert(sizeof(sample_opcodes) == 34);
+    assert(sizeof(sample_opcodes) == 35);
     assert(HG_OP_DELETE_INODE == 9 && HG_OP_ATOMIC_RENAME == 52);
     for (size_t i = 0; i < sizeof(sample_opcodes); ++i) {
         uint8_t op = sample_opcodes[i];
@@ -51,7 +51,7 @@ static void roundtrips(bool vectors)
         }
         free(bytes); free(again);
     }
-    if (!vectors) puts("PASS all 34 opcodes: field-preserving round trips, deterministic bytes, every truncated prefix");
+    if (!vectors) puts("PASS all 35 opcodes: field-preserving round trips, deterministic bytes, every truncated prefix");
 }
 
 static void golden_and_boundaries(void)
@@ -216,10 +216,30 @@ static void fuzz(void)
     puts("PASS 5,000 arbitrary frames and 6,600 valid-frame mutations; failures publish no output or callbacks");
 }
 
+static void metadata_batch_validation(void)
+{
+    struct RaftCmd cmd;uint8_t *bytes=NULL;size_t n=0;
+    sample_command(&cmd,HG_OP_SETTINGS_TXN);
+    assert(hg_raft_command_encode(&cmd,&bytes,&n)==0);
+    uint8_t *copy=malloc(n);assert(copy);
+    memcpy(copy,bytes,n);copy[32]=5;bad(copy,n,0);
+    memcpy(copy,bytes,n);copy[33]=99;bad(copy,n,0);
+    memcpy(copy,bytes,n);copy[34]=99;bad(copy,n,0);
+    free(copy);free(bytes);
+    cmd.u.settings_txn.count=0;assert(hg_raft_command_encode(&cmd,&bytes,&n)!=0);
+    sample_command(&cmd,HG_OP_SETTINGS_TXN);cmd.u.settings_txn.request_length=129;
+    assert(hg_raft_command_encode(&cmd,&bytes,&n)!=0);
+    sample_command(&cmd,HG_OP_SETTINGS_TXN);strcpy(cmd.u.settings_txn.edits[1].key,"alpha");
+    assert(hg_raft_command_encode(&cmd,&bytes,&n)!=0);
+    sample_command(&cmd,HG_OP_SETTINGS_TXN);strcpy(cmd.u.settings_txn.edits[0].expected,"unused");
+    assert(hg_raft_command_encode(&cmd,&bytes,&n)!=0);
+    puts("PASS bounded canonical settings batches: counts, request IDs, actions/conditions and duplicate keys");
+}
+
 int main(int argc, char **argv)
 {
     bool vectors = argc == 2 && !strcmp(argv[1], "--vectors");
     roundtrips(vectors);
-    if (!vectors) { golden_and_boundaries(); malformed(); fuzz(); }
+    if (!vectors) { metadata_batch_validation(); golden_and_boundaries(); malformed(); fuzz(); }
     return 0;
 }
