@@ -20,6 +20,9 @@ struct setting {
     {key, option, env, type, offsetof(struct hg_runtime_config, member), \
      sizeof(((struct hg_runtime_config *)0)->member)}
 static const struct setting settings[] = {
+    FIELD("cluster_manifest", "cluster-manifest", "HIVEFS_CLUSTER_MANIFEST", TEXT, cluster_manifest),
+    FIELD("raft_bind_address", "raft-bind-address", "HIVEFS_RAFT_BIND_ADDRESS", TEXT, raft_bind_address),
+    FIELD("raft_request_timeout_ms", "raft-request-timeout-ms", "HIVEFS_RAFT_REQUEST_TIMEOUT_MS", U32, raft_request_timeout_ms),
     FIELD("mode", "mode", "HIVEFS_MODE", MODE, mode),
     FIELD("cluster_id", "cluster-id", "HIVEFS_CLUSTER_ID", U64, cluster_id),
     FIELD("storage_node_id", "node-id", "HIVEFS_NODE_ID", U32, node_id),
@@ -221,6 +224,13 @@ int hg_runtime_config_validate(const struct hg_runtime_config *c, char *error, s
         return failure(error, size, "development requires exactly one storage node and one voting Raft member");
     if (!ipv4(c->listen_address) || !c->listen_port || !c->idle_timeout_ms || c->idle_timeout_ms > INT_MAX)
         return failure(error, size, "invalid IPv4 listener, port, or idle timeout");
+    if (c->raft_request_timeout_ms < 100 || c->raft_request_timeout_ms > 60000)
+        return failure(error,size,"Raft request timeout must be 100..60000 milliseconds");
+    if (c->cluster_manifest[0] && (!path_valid(c->cluster_manifest) || !strcmp(c->cluster_manifest,c->config_path)))
+        return failure(error,size,"invalid cluster manifest path");
+    if (c->action == HG_CONFIG_PREPARE_CLUSTER &&
+        (c->mode != HG_MODE_CLUSTER_TEST || !c->cluster_manifest[0] || c->initialize))
+        return failure(error,size,"--prepare-cluster requires cluster-test mode, cluster_manifest and no --initialize");
     if (!c->metadata_sync_wal) return failure(error, size, "authoritative metadata requires synchronous WAL durability");
     if (c->allow_development_storage != (c->mode != HG_MODE_PRODUCTION))
         return failure(error, size, "development storage relaxation does not match operating mode");
@@ -235,7 +245,7 @@ int hg_runtime_config_validate(const struct hg_runtime_config *c, char *error, s
         return failure(error, size, "WBL/MCL directory leaves insufficient space for log filenames");
     for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); ++i) {
         if (!path_valid(dirs[i])) return failure(error, size, "invalid state directory: %s", dirs[i]);
-        if (contains(dirs[i], c->config_path) || !strcmp(dirs[i], c->guard_socket))
+        if ((c->cluster_manifest[0] && contains(dirs[i],c->cluster_manifest)) || contains(dirs[i], c->config_path) || !strcmp(dirs[i], c->guard_socket))
             return failure(error, size, "state directory conflicts with configuration or socket path");
         if (c->mode != HG_MODE_PRODUCTION && contains(HIVE_DATA_DIR, dirs[i]))
             return failure(error, size, "development and cluster-test state paths must be outside " HIVE_DATA_DIR);
@@ -289,6 +299,11 @@ int hg_runtime_config_validate(const struct hg_runtime_config *c, char *error, s
         return failure(error, size, "local node must belong to storage and Raft membership; at least one voter is required");
     if (c->mode == HG_MODE_DEVELOPMENT && !c->raft[self_raft].voter)
         return failure(error, size, "development's sole Raft member must be a voter");
+    if (c->raft_bind_address[0]) {
+        char ip[HG_CONFIG_ADDRESS_SIZE], advertised[HG_CONFIG_ADDRESS_SIZE]; uint16_t port, actual;
+        if (endpoint(c->raft_bind_address,ip,&port) || endpoint(c->raft[self_raft].address,advertised,&actual) || port != actual)
+            return failure(error,size,"Raft bind address must use its advertised port and a concrete IPv4 address");
+    }
     const struct hg_storage_member_config *self = &c->storage[self_storage];
     if (c->listen_port != self->guard_port || (strcmp(c->listen_address, "0.0.0.0") && strcmp(c->listen_address, self->address)))
         return failure(error, size, "local listener conflicts with local storage membership");
@@ -301,9 +316,9 @@ int hg_runtime_config_resolve(int argc, char *const argv[], struct hg_runtime_co
                               char *error, size_t size)
 {
     struct hg_runtime_config c = {.mode = HG_MODE_PRODUCTION, .min_nodes_req = 4,
-        .listen_port = 7070, .idle_timeout_ms = 30000, .metadata_sync_wal = true};
+        .listen_port = 7070, .idle_timeout_ms = 30000, .metadata_sync_wal = true, .raft_request_timeout_ms = 3000};
     const char *cli[SETTING_COUNT] = {0};
-    bool explicit_config = false, seen_check = false, seen_init = false;
+    bool explicit_config = false, seen_check = false, seen_init = false, seen_prepare = false;
     const char *path = getenv("HIVEFS_CONFIG");
     if (path) explicit_config = true;
     else path = HIVE_NODE_CONF_PATH;
@@ -312,6 +327,9 @@ int hg_runtime_config_resolve(int argc, char *const argv[], struct hg_runtime_co
         const char *arg = argv[i];
         if (!strcmp(arg, "--help")) { memset(out, 0, sizeof(*out)); out->action = HG_CONFIG_HELP; return 0; }
         if (!strcmp(arg, "--check-config") && !seen_check) { c.action = HG_CONFIG_CHECK; seen_check = true; continue; }
+        if (!strcmp(arg,"--prepare-cluster") && !seen_prepare) {
+            c.action = HG_CONFIG_PREPARE_CLUSTER; seen_prepare = true; continue;
+        }
         if (!strcmp(arg, "--initialize") && !seen_init) { c.initialize = true; seen_init = true; continue; }
         if (!strncmp(arg, "--config=", 9) && !cli_config) {
             path = arg + 9; explicit_config = cli_config = true; continue;
@@ -326,6 +344,7 @@ int hg_runtime_config_resolve(int argc, char *const argv[], struct hg_runtime_co
         }
         if (!found) return failure(error, size, "unknown or duplicate option: %s (use --help)", arg);
     }
+    if (seen_check && seen_prepare) return failure(error,size,"--check-config and --prepare-cluster conflict");
     if (copy(c.config_path, sizeof(c.config_path), path)) return failure(error, size, "invalid configuration path");
     struct hive_config_value *root = NULL;
     /* Missing default file is permitted only with explicit, complete overrides. */
@@ -396,6 +415,9 @@ void hg_runtime_config_print(const struct hg_runtime_config *c, FILE *stream)
         fprintf(stream, "WARNING: DEVELOPMENT mode is supported for single-node use; it provides no node-failure redundancy and is not production-safe.\n");
     if (c->mode == HG_MODE_CLUSTER_TEST)
         fprintf(stream, "WARNING: CLUSTER_TEST permits shared physical failure domains and fewer than four storage nodes.\n");
+    fprintf(stream,"raft_request_timeout_ms=%u\n",c->raft_request_timeout_ms);
+    if(c->cluster_manifest[0])fprintf(stream,"cluster_manifest=%s\n",c->cluster_manifest);
+    if(c->raft_bind_address[0])fprintf(stream,"raft_bind_address=%s\n",c->raft_bind_address);
     fprintf(stream, "storage_members=%zu\n", c->storage_count);
     for (size_t i = 0; i < c->storage_count; ++i)
         fprintf(stream, "  storage id=%u address=%s guard=%u stripe=%u capacity=%llu\n", c->storage[i].id,
@@ -423,6 +445,7 @@ void hg_runtime_config_usage(FILE *stream)
     for (size_t i = 0; i < SETTING_COUNT; ++i)
         fprintf(stream, "  --%s=VALUE  environment: %s  JSON: %s\n", settings[i].option, settings[i].env, settings[i].key);
     fprintf(stream, "HIVEFS_CONFIG selects the configuration file; --config overrides it.\n");
+    fprintf(stream, "--prepare-cluster creates a shared cluster-test manifest before per-node --initialize.\n");
     fprintf(stream, "Development startup uses real single-member Raft. Initialize fresh isolated stores explicitly with --initialize.\n");
 }
 

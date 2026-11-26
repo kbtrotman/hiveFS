@@ -9,7 +9,8 @@ Configuration resolution and validation are shared across all modes.
 Explicit development mode now supports real durable single-member Raft startup
 and recovery; `--initialize` creates only fresh isolated stores. See
 [REAL_RAFT.md](REAL_RAFT.md) for the enabled interfaces and recovery requirements.
-Cluster-test and production runtime remain gated in Stage 0 Commit 4.
+Cluster-test runtime is enabled by Stage 0 Commit 5 with an explicit shared genesis
+manifest; production remains gated. See [CLUSTER_TEST.md](CLUSTER_TEST.md).
 
 ## Selection and precedence
 
@@ -38,6 +39,9 @@ UTF-8. Limits are 64 KiB, 4,096 JSON values, and 16 nested levels.
 
 | JSON field | Environment | CLI option |
 | --- | --- | --- |
+| `cluster_manifest` | `HIVEFS_CLUSTER_MANIFEST` | `--cluster-manifest` |
+| `raft_bind_address` | `HIVEFS_RAFT_BIND_ADDRESS` | `--raft-bind-address` |
+| `raft_request_timeout_ms` | `HIVEFS_RAFT_REQUEST_TIMEOUT_MS` | `--raft-request-timeout-ms` |
 | `mode` | `HIVEFS_MODE` | `--mode` |
 | `cluster_id` | `HIVEFS_CLUSTER_ID` | `--cluster-id` |
 | `storage_node_id` (`node_id` alias) | `HIVEFS_NODE_ID` | `--node-id` |
@@ -146,5 +150,6 @@ automatic reinitialization or membership reconfiguration has been added.
 Explicit development mode now starts real single-member libraft with durable
 RocksDB transactions. See [REAL_RAFT.md](REAL_RAFT.md) for initialization,
 identity binding, recovery, the limited control socket and blocked legacy
-endpoints. Cluster-test/production runtime remains unavailable in this stage;
+endpoints. Cluster-test runtime is now supported with Commit 5
+[shared preparation and recovery](CLUSTER_TEST.md); production remains unavailable;
 `--check-config` remains read-only in every mode.

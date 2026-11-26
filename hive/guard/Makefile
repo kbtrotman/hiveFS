@@ -120,3 +120,7 @@ test-metadata-txn:
 .PHONY: test-raft-integration
 test-raft-integration: $(MAIN)
 	bash tests/run_raft_integration_tests.sh
+
+.PHONY: test-cluster
+test-cluster: $(MAIN)
+	bash tests/run_cluster_tests.sh

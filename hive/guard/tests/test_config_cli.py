@@ -255,9 +255,29 @@ class ConfigurationCLI(unittest.TestCase):
     def test_no_fake_startup_in_any_mode(self):
         self.bad("startup/recovery refused", check=False)
         self.config.update(self.members(3), mode="cluster-test")
-        self.bad("explicit development mode only", check=False)
+        self.bad("requires cluster_manifest", check=False)
         self.config.update(self.members(4), mode="production")
-        self.bad("explicit development mode only", check=False)
+        self.bad("production startup is disabled", check=False)
+
+    def test_cluster_runtime_options(self):
+        self.assertIn("raft_request_timeout_ms=3000",self.good())
+        self.assertIn("raft_request_timeout_ms=1400",self.good("--raft-request-timeout-ms=1400"))
+        for value in ("0","99","60001","4294967296"):
+            self.bad("timeout" if int(value)<2**32 else "invalid option",f"--raft-request-timeout-ms={value}")
+        self.config["raft_bind_address"]="127.0.0.2:17012"
+        self.assertIn("raft_bind_address=127.0.0.2:17012",self.good())
+        self.config["raft_bind_address"]="127.0.0.2:17013"
+        self.bad("advertised port")
+        self.config.pop("raft_bind_address")
+        self.config["cluster_manifest"]=str(Path(self.config["data_dir"])/"hive_kv"/"manifest")
+        self.bad("state directory conflicts")
+
+    def test_prepare_cluster_rejects_invalid_actions(self):
+        self.bad("--prepare-cluster requires", "--prepare-cluster",check=False)
+        self.bad("conflict", "--prepare-cluster")
+        self.config.update(self.members(3),mode="cluster-test")
+        self.bad("--prepare-cluster requires", "--prepare-cluster",check=False)
+        self.assertFalse(Path(self.config["data_dir"]).exists())
 
     def test_help_does_not_read_configuration(self):
         result = subprocess.run([self.binary, "--help"], env=self.env | {"HIVEFS_CONFIG": "/absent"},

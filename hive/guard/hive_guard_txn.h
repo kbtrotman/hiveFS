@@ -89,3 +89,7 @@ void hg_meta_txn_abort(struct hg_meta_txn **tx);
 
 /* Read-only managed-store access. A Raft barrier is the adapter's responsibility. */
 int hg_meta_store_read(const void *key, size_t key_length, uint8_t **out, size_t *length);
+
+/* Diagnostic digest of all authoritative records and controls, excluding ed/ea
+ * physical data. Position and ordered record bytes share the metadata lock. */
+int hg_meta_store_digest(uint8_t digest[32], struct hg_meta_position *position);

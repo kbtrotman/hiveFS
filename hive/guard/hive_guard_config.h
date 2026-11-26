@@ -11,7 +11,7 @@
 #define HG_CONFIG_ADDRESS_SIZE 64u
 
 enum hg_operating_mode { HG_MODE_PRODUCTION, HG_MODE_DEVELOPMENT, HG_MODE_CLUSTER_TEST };
-enum hg_config_action { HG_CONFIG_RUN, HG_CONFIG_CHECK, HG_CONFIG_HELP };
+enum hg_config_action { HG_CONFIG_RUN, HG_CONFIG_CHECK, HG_CONFIG_HELP, HG_CONFIG_PREPARE_CLUSTER };
 
 struct hg_storage_member_config {
     uint32_t id;
@@ -44,6 +44,9 @@ struct hg_runtime_config {
     char listen_address[HG_CONFIG_ADDRESS_SIZE];
     uint16_t listen_port;
     uint32_t idle_timeout_ms;
+    char cluster_manifest[HG_CONFIG_PATH_SIZE];
+    char raft_bind_address[HG_CONFIG_ADDRESS_SIZE];
+    uint32_t raft_request_timeout_ms;
     bool initialize;
     bool allow_development_storage;
     bool metadata_sync_wal;

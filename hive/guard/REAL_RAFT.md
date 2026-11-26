@@ -1,11 +1,12 @@
-# Single-node development Raft (Stage 0, Commit 4)
+# Single-node development Raft (Stage 0 Commits 4–5)
 
 Development mode is a supported topology of the real persistence stack. It runs
 C libraft **0.22.1** with its libuv TCP transport and durable logs, and the existing
 RocksDB handle with the Commit 3 metadata transaction engine. There is no simulated
-log/leader/commit implementation or nondurable fallback. Production and cluster-test
-configuration validation remains available, but their runtime is gated until the
-following stages. Single-node mode has no node-failure redundancy.
+log/leader/commit implementation or nondurable fallback. Cluster-test runtime is
+enabled by Commit 5 using the same implementation; see
+[CLUSTER_TEST.md](CLUSTER_TEST.md). Production startup remains gated. Single-node
+mode has no node-failure redundancy.
 
 ## Initialize, start, and restart
 
@@ -59,8 +60,10 @@ commands or identities stop startup. No synthetic applied index is created. The
 single voter obtains leadership through libraft. A committed startup barrier forces
 replay of prior log entries before readiness. Previously persisted metadata commands
 are exact receipt replays, with no repeated mutations; committed-but-unapplied entries
-apply their original bytes. Non-metadata barriers/configuration entries can leave gaps
-between metadata positions. RocksDB's position tracks the last **metadata command**;
+apply their original bytes. In cluster-test mode an uncommitted suffix can instead
+be replaced by the actual elected leader; recovery requires the durable applied
+prefix, not preservation of uncommitted tail entries. Non-metadata barriers and
+configuration entries can leave gaps between metadata positions. RocksDB's position tracks the last **metadata command**;
 libraft's `last_applied` can be greater after a barrier. They need not be numerically
 equal. Neither is fast-forwarded from the other.
 
@@ -91,7 +94,9 @@ replayed flag, and original result value. On connection loss, retry the same req
 ID and contents; never infer rollback. Reads use a Raft barrier before accessing the
 managed store. Status is observational, not a linearizable metadata read. Operations
 are serialized by the adapter; the C API rejects a second concurrent in-flight job
-with EBUSY and never drops a live callback on a caller timeout.
+with EBUSY. Commit 5 adds a bounded request deadline and preserves the live callback
+through independent caller/loop references after timeout. Timeout means unknown
+outcome; retry with the same identity.
 
 Opcode **53 PUT_SETTING_TXN** extends the existing HGRC v1 envelope without changing
 any old opcode's payload. Its payload is BE request-length u16 (1..128), binary request

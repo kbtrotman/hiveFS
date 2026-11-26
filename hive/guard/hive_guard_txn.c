@@ -350,6 +350,41 @@ int hg_meta_store_read(const void *key, size_t key_length, uint8_t **out, size_t
     return rc;
 }
 
+int hg_meta_store_digest(uint8_t out[32], struct hg_meta_position *position)
+{
+    if (!out || !position) return -EINVAL;
+    if (hg_kv_metadata_owned()) return -EDEADLK;
+    rocksdb_t *db=hg_kv_metadata_lock();
+    int rc=!db ? -ENODEV : hg_kv_metadata_state()!=HG_KV_META_READY ? -EUCLEAN : 0;
+    rocksdb_readoptions_t *ro=NULL;rocksdb_iterator_t *it=NULL;
+    EVP_MD_CTX *ctx=NULL;uint8_t hash[32];unsigned size=0;
+    if(!rc) rc=load_applied(db,position,hash);
+    if(!rc) {
+        ro=rocksdb_readoptions_create();ctx=EVP_MD_CTX_new();
+        if(!ro || !ctx) rc=-ENOMEM;
+    }
+    if(!rc) {
+        it=rocksdb_create_iterator(db,ro);
+        if(!it || !EVP_DigestInit_ex(ctx,EVP_sha256(),NULL) ||
+            !EVP_DigestUpdate(ctx,"HiveFS.metadata.inspect.v1",sizeof("HiveFS.metadata.inspect.v1")-1)) rc=-EIO;
+    }
+    if(!rc) for(rocksdb_iter_seek_to_first(it);rocksdb_iter_valid(it);rocksdb_iter_next(it)) {
+        size_t klen,vlen;const char *key=rocksdb_iter_key(it,&klen);
+        if(klen>=2 && (!memcmp(key,"ed",2) || !memcmp(key,"ea",2))) continue;
+        const char *value=rocksdb_iter_value(it,&vlen);uint8_t lengths[16];
+        put_be(lengths,klen,8);put_be(lengths+8,vlen,8);
+        if(!EVP_DigestUpdate(ctx,lengths,16) || !EVP_DigestUpdate(ctx,key,klen) ||
+            !EVP_DigestUpdate(ctx,value,vlen)) {rc=-EIO;break;}
+    }
+    char *error=NULL;
+    if(it) rocksdb_iter_get_error(it,&error);
+    if(error) {rocksdb_free(error);rc=-EIO;}
+    if(!rc && (!EVP_DigestFinal_ex(ctx,out,&size) || size!=32)) rc=-EIO;
+    if(it) rocksdb_iter_destroy(it);
+    if(ro) rocksdb_readoptions_destroy(ro);
+    EVP_MD_CTX_free(ctx);hg_kv_metadata_unlock();return rc;
+}
+
 static int failure(struct hg_meta_txn *tx, int error)
 {
     if (tx && !pthread_equal(tx->owner, pthread_self())) return -EPERM;

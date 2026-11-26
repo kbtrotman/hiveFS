@@ -1,5 +1,5 @@
 #define _GNU_SOURCE
-/* Explicit, isolated single-member guard startup. Legacy mutation servers are
+/* Explicit isolated development/cluster-test guard startup. Legacy mutation servers are
  * deliberately not started. Filesystem namespace routing follows in Commit 6. */
 #include "hive_guard_consensus.h"
 #include "hive_guard_kv.h"
@@ -66,20 +66,31 @@ static int sync_dir(const char *path)
  * marker. No native layout is persisted. Random bytes bind this exact store
  * pair; they are neither inode identities nor CAS hashes. */
 static int binding(const struct hg_runtime_config *cfg, const char *dir,
-                   const char *name, uint8_t token[32], bool create, bool first)
+                   const char *name, uint8_t token[32], bool create, bool first, const uint8_t *group)
 {
-    uint8_t record[2048] = {'H','G','D','V',0,1}; size_t n = 6;
+    uint8_t record[4096] = {'H','G','D','V',0,1}; size_t n = 6;
+    if(group){record[3]='C';record[5]=2;}
+    const struct hg_storage_member_config *self=hg_storage_self(cfg);
+    const struct hg_raft_member_config *raft=hg_raft_self(cfg);
     uint64_t fields[] = {cfg->cluster_id, cfg->node_id};
     for (unsigned k = 0; k < 2; ++k)
         for (unsigned i = 0; i < 8; ++i) record[n++] = fields[k] >> (56-8*i);
-    const char *strings[] = {cfg->data_dir, cfg->kv_dir, cfg->raft_dir, cfg->raft[0].address,
-                            cfg->storage[0].address, cfg->guard_socket};
+    const char *strings[] = {cfg->data_dir, cfg->kv_dir, cfg->raft_dir, raft->address,
+                            self->address, cfg->guard_socket};
     for (unsigned k = 0; k < sizeof(strings)/sizeof(*strings); ++k) {
         size_t len = strlen(strings[k]); record[n++] = len>>8; record[n++] = len;
         memcpy(record+n, strings[k], len); n += len;
     }
-    uint16_t ports[] = {cfg->storage[0].guard_port, cfg->storage[0].stripe_port};
+    uint16_t ports[] = {self->guard_port, self->stripe_port};
     for (unsigned k = 0; k < 2; ++k) { record[n++] = ports[k]>>8; record[n++] = ports[k]; }
+    if(group) {
+        const char *paths[]={cfg->wbl_dir,cfg->mcl_dir,cfg->snapshot_dir,cfg->log_dir,cfg->raft_bind_address};
+        for(unsigned i=0;i<sizeof(paths)/sizeof(*paths);++i) {
+            size_t len=strlen(paths[i]);record[n++]=len>>8;record[n++]=len;
+            memcpy(record+n,paths[i],len);n+=len;
+        }
+        memcpy(record+n,group,32);n+=32;
+    }
     char path[512]; snprintf(path, sizeof(path), "%s/%s", dir, name);
     int fd = open(path, (create ? O_WRONLY|O_CREAT|O_EXCL : O_RDONLY)|O_NOFOLLOW|O_CLOEXEC, 0600);
     if (fd < 0) return -errno;
@@ -88,7 +99,7 @@ static int binding(const struct hg_runtime_config *cfg, const char *dir,
         memcpy(record+n, token, 32); n += 32;
         if (write(fd, record, n) != (ssize_t)n || fsync(fd)) rc = -EIO;
     } else {
-        uint8_t found[2048]; ssize_t len = read(fd, found, sizeof(found));
+        uint8_t found[4096]; ssize_t len = read(fd, found, sizeof(found));
         if (len != (ssize_t)(n+32) || memcmp(found, record, n)) rc = -EUCLEAN;
         else if (first) memcpy(token, found+n, 32);
         else if (memcmp(token, found+n, 32)) rc = -EUCLEAN;
@@ -132,8 +143,10 @@ static void request(const struct hg_runtime_config *cfg, const char *input, size
         struct hg_consensus_status s; hg_consensus_status(&s);
         snprintf(response,4096,"{\"status\":0,\"ready\":%s,\"leader\":%s,\"stored\":%"PRIu64
                  ",\"committed\":%"PRIu64",\"applied\":%"PRIu64",\"metadata_index\":%"PRIu64
-                 ",\"metadata_term\":%"PRIu64"}", s.ready?"true":"false",s.leader?"true":"false",
-                 s.stored,s.committed,s.applied,s.metadata.index,s.metadata.term);
+                 ",\"metadata_term\":%"PRIu64",\"term\":%"PRIu64",\"leader_id\":%"PRIu64
+                 ",\"leader_address\":\"%s\",\"voters\":%u,\"quorum\":%u,\"application_failures\":%"PRIu64"}",
+                 s.ready?"true":"false",s.leader?"true":"false",s.stored,s.committed,s.applied,s.metadata.index,
+                 s.metadata.term,s.term,s.leader_id,s.leader_address,s.voters,s.quorum,s.application_failures);
         hive_config_free(root); return;
     } else if (!rc && op && !strcmp(op,"setting_put")) {
         const char *id = string(root,"request_id"), *key = string(root,"key"), *value = string(root,"value");
@@ -157,15 +170,32 @@ static void request(const struct hg_runtime_config *cfg, const char *input, size
                 hive_config_free(root); return;
             }
         }
-    } else if (!rc && op && !strcmp(op,"setting_get")) {
+    } else if (!rc && op && !strcmp(op,"fragment_allocate")) {
+        uint64_t id;rc=hg_kv_alloc_estripe_id(cfg->node_id,&id);
+        if(!rc) {
+            snprintf(response,4096,"{\"status\":0,\"consistency\":\"node-local-physical\",\"fragment_id\":%"PRIu64"}",id);
+            hive_config_free(root);return;
+        }
+    } else if (!rc && op && !strcmp(op,"metadata_digest")) {
+        uint8_t digest[32];struct hg_meta_position pos;
+        rc=hg_meta_store_digest(digest,&pos);
+        if(!rc) {
+            char hex[65];for(unsigned i=0;i<32;++i)sprintf(hex+2*i,"%02x",digest[i]);
+            snprintf(response,4096,"{\"status\":0,\"consistency\":\"local-diagnostic\",\"digest\":\"%s\",\"metadata_index\":%"PRIu64",\"metadata_term\":%"PRIu64"}",hex,pos.index,pos.term);
+            hive_config_free(root);return;
+        }
+    } else if (!rc && op && (!strcmp(op,"setting_get") || !strcmp(op,"setting_get_local"))) {
         char value[HG_CLUSTER_SETTING_VALUE_MAX], escaped[HG_CLUSTER_SETTING_VALUE_MAX*6+1];
-        rc = hg_consensus_read_setting(string(root,"key"),value);
+        bool local=!strcmp(op,"setting_get_local");
+        rc=local?hg_consensus_read_local_setting(string(root,"key"),value):hg_consensus_read_setting(string(root,"key"),value);
         if (!rc) {
-            escape(escaped,value); snprintf(response,4096,"{\"status\":0,\"value\":\"%s\"}",escaped);
+            escape(escaped,value); snprintf(response,4096,"{\"status\":0,\"consistency\":\"%s\",\"value\":\"%s\"}",local?"local-diagnostic":"linearizable",escaped);
             hive_config_free(root); return;
         }
     } else if (!rc) rc = -EOPNOTSUPP;
-    snprintf(response,4096,"{\"status\":%d}",rc);
+    struct hg_consensus_status status;hg_consensus_status(&status);
+    snprintf(response,4096,"{\"status\":%d,\"leader_id\":%"PRIu64",\"leader_address\":\"%s\",\"outcome_unknown\":%s}",
+        rc,status.leader_id,status.leader_address,(rc==-ETIMEDOUT || rc==-EAGAIN)?"true":"false");
     hive_config_free(root);
 }
 static bool full(int fd, void *buf, size_t len, bool writing)
@@ -192,7 +222,7 @@ static int serve(const struct hg_runtime_config *cfg)
     if (bind(fd,(struct sockaddr *)&addr,sizeof(addr)) || chmod(cfg->guard_socket,0600) || listen(fd,8)) {
         int rc = -errno; close(fd); return rc;
     }
-    fprintf(stderr,"hive_guard: development guard READY; local control socket %s\n",cfg->guard_socket);
+    fprintf(stderr,"hive_guard: %s guard control listening; consult raft_status for readiness: %s\n",hg_mode_name(cfg->mode),cfg->guard_socket);
     while (!stopping) {
         struct pollfd p = {fd,POLLIN,0};
         int rc = poll(&p,1,100);
@@ -223,16 +253,32 @@ static int serve(const struct hg_runtime_config *cfg)
 
 int hg_development_run(const struct hg_runtime_config *cfg)
 {
-    if (cfg->mode != HG_MODE_DEVELOPMENT) {
-        fprintf(stderr,"hive_guard: runtime supports explicit development mode only in Stage 0 Commit 4\n");
+    if (cfg->mode == HG_MODE_PRODUCTION) {
+        fprintf(stderr,"hive_guard: production startup is disabled in Stage 0 Commit 5\n");
         return EXIT_FAILURE;
     }
-    /* No filesystem mutation on ordinary startup until all bindings validate. */
+    struct hg_cluster_bootstrap bootstrap;const uint8_t *group=NULL;
+    if(cfg->mode==HG_MODE_CLUSTER_TEST) {
+        int error=hg_cluster_load(cfg,&bootstrap);
+        if(error) {
+            fprintf(stderr,"hive_guard: cluster-test requires cluster_manifest matching cluster identity and full membership (%d); prepare once with --prepare-cluster\n",error);
+            return EXIT_FAILURE;
+        }
+        group=bootstrap.digest;
+    }
+    const char *binding_name=group?"hivefs-binding-v2":"hivefs-binding-v1";
+    const char *marker_name=group?"hivefs-initialized-v2":"hivefs-initialized-v1";
+    const char *additional[]={cfg->wbl_dir,cfg->mcl_dir,cfg->snapshot_dir,cfg->log_dir};
+    const struct hg_storage_member_config *self=hg_storage_self(cfg);
+    /* No metadata is opened before the local bindings and shared genesis validate. */
     uint8_t token[32]; int rc = 0, lock = -1;
     if (cfg->initialize) {
         if (empty(cfg->kv_dir) != 1 || empty(cfg->raft_dir) != 1) {
             fprintf(stderr,"hive_guard: initialization requires empty isolated stores; existing data preserved\n");
             return EXIT_FAILURE;
+        }
+        if(group)for(unsigned i=0;i<4;++i) if(empty(additional[i])!=1) {
+            fprintf(stderr,"hive_guard: initialization requires independent empty state/checkpoint directories\n");return EXIT_FAILURE;
         }
         rc = directory(cfg->data_dir,true);
     } else rc = directory(cfg->data_dir,false);
@@ -250,24 +296,32 @@ int hg_development_run(const struct hg_runtime_config *cfg)
         rc = directory(cfg->kv_dir,false);
         if (!rc) rc = directory(cfg->raft_dir,false);
     }
-    if (!rc) rc = binding(cfg,cfg->kv_dir,"hivefs-binding-v1",token,cfg->initialize,true);
-    if (!rc) rc = binding(cfg,cfg->raft_dir,"hivefs-binding-v1",token,cfg->initialize,false);
-    if (!rc && !cfg->initialize) rc = binding(cfg,cfg->data_dir,"hivefs-initialized-v1",token,false,false);
+    if (!rc) rc = binding(cfg,cfg->kv_dir,binding_name,token,cfg->initialize,true,group);
+    if (!rc) rc = binding(cfg,cfg->raft_dir,binding_name,token,cfg->initialize,false,group);
+    if (!rc && !cfg->initialize) rc = binding(cfg,cfg->data_dir,marker_name,token,false,false,group);
+    if(group)for(unsigned i=0;!rc && i<4;++i) {
+        rc=directory(additional[i],cfg->initialize);
+        if(!rc)rc=binding(cfg,additional[i],"hivefs-owner-v1",token,cfg->initialize,false,group);
+    }
     if (rc) goto fail;
     struct sigaction action = {.sa_handler = stop_signal}; sigemptyset(&action.sa_mask);
     sigaction(SIGTERM,&action,NULL); sigaction(SIGINT,&action,NULL);
-    rc = hg_consensus_start(cfg);
+    /* libuv reports broken peer connections through its write callbacks. A
+     * departed Raft/fragment peer must not terminate the process via SIGPIPE. */
+    struct sigaction ignore={.sa_handler=SIG_IGN};sigemptyset(&ignore.sa_mask);
+    sigaction(SIGPIPE,&ignore,NULL);
+    rc = hg_consensus_start(cfg,group?&bootstrap:NULL);
     if (rc) goto fail;
-    if (cfg->initialize) rc = binding(cfg,cfg->data_dir,"hivefs-initialized-v1",token,true,false);
+    if (cfg->initialize) rc = binding(cfg,cfg->data_dir,marker_name,token,true,false,group);
     if (!rc) {
         storage_node_id = cfg->node_id;
-        rc = hifs_sn_tcp_start_data_only(cfg->storage[0].address,cfg->storage[0].stripe_port,fragment);
+        rc = hifs_sn_tcp_start_data_only(self->address,self->stripe_port,fragment);
     }
     if (!rc) rc = serve(cfg);
     hifs_sn_tcp_stop(); hg_consensus_stop(); hg_kv_shutdown();
     if (!rc) { close(lock); return EXIT_SUCCESS; }
 fail:
-    fprintf(stderr,"hive_guard: durable development startup/recovery refused (%d). "
+    fprintf(stderr,"hive_guard: durable guard startup/recovery refused (%d). "
             "Use --initialize only for fresh isolated stores; incompatible metadata, missing durable "
             "Raft history, identity mismatch, or interrupted initialization requires operator recovery. "
             "No automatic migration or re-bootstrap is permitted.\n",rc);

@@ -1,3 +1,20 @@
+## Real multi-node cluster tests (Stage 0 Commit 5)
+
+```sh
+make -C hive/guard test-cluster
+SANITIZE=1 bash hive/guard/tests/run_cluster_tests.sh
+```
+
+Runs eleven real-process cluster tests: normal replication/digest agreement,
+linearizable versus local reads, concurrency, failover and restart/catch-up,
+partitions/quorum loss, idempotency across leaders, follower and leader storage
+failures before/after persistence (including repeated failed recovery), committed
+unapplied recovery, independent fragments/allocation counters, malformed genesis
+and missing-history refusal, peer identity/membership mismatch, and four storage
+processes with three voters plus one learner (quorum two). Real TCP proxies cut
+bidirectional connections; Raft messages/votes and RocksDB are never mocked.
+See [CLUSTER_TEST.md](../CLUSTER_TEST.md) for initialization and compatibility.
+
 ## Real single-node Raft integration (Stage 0 Commit 4)
 
 ```sh

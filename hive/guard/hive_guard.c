@@ -18,6 +18,7 @@
 #include "hive_guard.h"
 #include "hive_guard_config.h"
 #include "hive_guard_consensus.h"
+#include "hive_guard_cluster.h"
 
 const char *g_snapshot_dir = HIVE_GUARD_SNAPSHOT_BASE_DIR;
 const char *g_mysqldump_path = "/usr/bin/mysqldump";
@@ -51,5 +52,10 @@ int main(int argc, char **argv)
 		puts("Configuration valid; no storage was opened or modified.");
 		return EXIT_SUCCESS;
 	}
+    if (config.action == HG_CONFIG_PREPARE_CLUSTER) {
+        int rc=hg_cluster_prepare(&config);
+        if(rc) fprintf(stderr,"hive_guard: cluster manifest preparation refused (%d)\n",rc);
+        return rc ? EXIT_FAILURE : EXIT_SUCCESS;
+    }
 	return hg_development_run(&config);
 }

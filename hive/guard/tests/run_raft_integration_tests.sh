@@ -27,4 +27,4 @@ g++ "${san[@]}" "${objects[@]}" "$build/faults.o" \
     -Wl,--wrap=hg_consensus_event -Wl,--wrap=rocksdb_write \
     "${libs[@]}" "${mysql_libs[@]}" -o "$build/fault_guard"
 HIVE_GUARD_BINARY="$build/guard" HIVE_GUARD_FAULT_BINARY="$build/fault_guard" \
-    python3 "$guard_dir/tests/test_raft_integration.py" "$@"
+    python3 "${HG_RAFT_TEST_MODULE:-$guard_dir/tests/test_raft_integration.py}" "$@"
