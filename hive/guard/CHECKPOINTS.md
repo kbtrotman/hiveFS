@@ -1,0 +1,188 @@
+# Raft metadata checkpoints (Stage 0 Commit 7)
+
+## Existing snapshot audit and reuse decisions (before implementation)
+
+| Responsibility | Existing source/functions | Decision |
+| --- | --- | --- |
+| SQL metadata marker/capture | hive_guard_sql.c: hg_sql_snapshot_take, hg_sql_snapshot_create_artifact, hg_snapshot_format_dir/file, hg_snapshot_ensure_dir; mysqldump helper | Preserve disabled. SQL ownership differs from managed RocksDB; shell dump is not an FSM checkpoint. |
+| Historical join transfer | hive_guard_sn_tcp.c: tcp_send_file_to_new_node, tcp_recv_file_on_new_node, stream_file_over_tcp, snapshot_xfer_header | Preserve disabled control service. File/path protocol is not libraft InstallSnapshot; do not activate or duplicate it. |
+| Historical validation | hive_guard_sn_tcp.c: snapshot_rel_path_invalid, snapshot_meta_load/parse, snapshot_sha256_file_hex, snapshot_ids_from_path | Leave unchanged: JSON sidecar/path validation is specific to legacy SQL artifacts. New bounded binary format needs complete record validation, not path-derived identity. |
+| SQL restoration | hive_guard_sql.c: hg_sql_snapshot_restore_artifact; sn_tcp receiver calls it | Preserve runtime fences. Never import SQL into the authoritative FSM. |
+| Join/init orchestration | hive_guard_sock.c cluster_init/join handlers, hive_guard_raft.c hg_prepare_snapshot_for_new_node | Remain unsupported. No dynamic membership/adoption/rebootstrap. |
+| Filesystem snapshots/versions | SNAPSHOT_MARK opcode, SQL meta_snapshots, MCL/version references | Not a filesystem snapshot implementation; remain disabled. Future retention/reachability work is separate. |
+| Real Raft checkpoint seams | hive_guard_consensus.c FSM snapshot/restore stubs, disabled threshold, load verification | Extend these actual libraft seams; reuse codec, transactions, receipts, group transport and membership validation. |
+| Durable snapshot storage/transfer | installed libraft 0.22.1 legacy.c, uv_snapshot.c and replication | Reuse real library persistence, configuration envelope, transfer and log compaction. No second transport or consensus system. |
+
+Existing SQL helper functions are not moved or cosmetically refactored. Portable
+encoding/export/install belongs in a dedicated snapshot-store module; callback and
+checkpoint/recovery orchestration belongs in a Raft snapshot module. Shared transaction
+record decoding remains with transactions. Existing node identity/store binding and
+initialization code remains where it is, extended only for snapshot-aware recovery.
+
+## All existing KV prefixes and export disposition
+
+| Prefix | Meaning | Disposition |
+| --- | --- | --- |
+| NUL HGTX, version 1 | Manifest, actual metadata applied position, requests/results, transactional counters, receipts | Replicated; validate exact subtype/shape/relationships; retain all history |
+| gs, BE schema 1 | Guard-admin settings | Replicated; exact key/cluster/name and HGSV value validation |
+| ed | Physical fragment bytes, native u64 handle | Node-local; exclude only exact 10-byte keys |
+| ea | Physical allocation high-water, LE u32 node ID/value | Node-local; exclude only exact 6-byte keys and 4-byte values |
+| sb, vr, de, in | Legacy native immutable metadata objects | Unadopted authoritative intent; fail checkpoint rather than silently include/discard |
+| vp, ip | Legacy root/inode pointers | Unadopted; fail checkpoint |
+| dp | Ambiguous native dentry vs object pointer | Fail checkpoint |
+| su, rd, di, iw | Legacy native super/root/dentry/inode records | Unadopted; fail checkpoint |
+| mb, ms, vb, h2 (dedupe), es, vif | Legacy MCL/block/map/placement/fingerprint records | Unadopted reference ownership; fail checkpoint |
+| next_id_counter | Legacy generic native allocation | Unadopted; fail checkpoint |
+| Any other prefix, unsupported version/subtype, malformed local key | Unknown/ambiguous | Fail checkpoint/export/install without changing metadata |
+
+Bindings and local failure records are files outside RocksDB, never exported.
+WBL/MCL paths, credentials, transport state and physical data do not enter snapshots.
+No legacy key/schema ownership is adopted by this whitelist.
+
+## Implemented architecture and binary format
+
+`hive_guard_snapshot_store.c/.h` owns record classification, portable encoding,
+consistent export, complete validation, prefix comparisons and atomic installation.
+`hive_guard_raft_snapshot.c/.h` owns actual Raft positions, FSM callbacks, outer
+membership validation, persistence callback ownership and checkpoint requests.
+`hive_guard_txn_internal.h` exposes only shared transaction-control validation;
+its implementation stays beside the existing HGTR/HGAP/counter decoders. The consensus
+adapter retains node startup, leadership, command application and retained-log
+validation. Existing SQL/join/filesystem snapshot code is left in its subsystem.
+No new database, join service, physical transfer protocol or consensus is introduced.
+
+The HGRS format is independent of C structures. All integers are big-endian:
+
+| Offset | Field |
+| --- | --- |
+| 0 | magic HGRS (4 bytes) |
+| 4 | schema u16=1, reserved u16=0 |
+| 8 | cluster ID u64 |
+| 16 | actual Raft checkpoint term u64 |
+| 24 | actual Raft checkpoint index u64 |
+| 32 | last metadata command term u64 |
+| 40 | last metadata command index u64 |
+| 48 | record count u32 |
+| 52 | record payload length u32 |
+| 56 | group manifest SHA-256 (32 bytes); zero in single-member development |
+| 88 | ordered records: key length u32, value length u32, key bytes, value bytes |
+| end-32 | SHA-256 of the complete header and record payload |
+
+Records use strict RocksDB bytewise key order with no duplicates. Limit: 32 MiB
+including header/checksum, 131072 records, keys 1024 bytes, replicated values 1 MiB.
+Local ed records may hold up to the existing 4 MiB transport limit and are never
+serialized. Control records validate their explicit v1 schemas, receipt predecessor
+chain, original-result/request cross references, applied receipt digest and counter
+bounds. Settings validate exact gs/HGSV schema, cluster, key and value constraints.
+Unknown versions/prefixes, extra bytes, truncation, invalid counts/lengths, malformed
+controls and integrity/cluster/group mismatches reject. SHA-256 is integrity checking,
+not authentication; provisioned cluster-test networks and the existing peer binding
+remain required. No inode/CAS identity is derived from this digest.
+
+The Raft checkpoint index can follow the last metadata command because configuration
+and barriers occupy real log positions. Both positions are explicit: metadata applied
+controls are not advanced to a barrier index. Membership/configuration and its real
+index are also stored in libraft's own outer snapshot metadata; the adapter checks
+this against the immutable configured group and HGRS term/index.
+
+## Capture, durability, installation and recovery
+
+Capture is permitted only at libraft's fully applied committed position, no greater
+than its durable local log prefix. Under the metadata lock, acquire a RocksDB sequence
+snapshot; release the lock before walking/exporting. The pinned sequence includes
+metadata and controls atomically and excludes later writes. Export is incremental
+into a bounded buffer. The libraft legacy FSM interface ultimately requires a complete
+buffer; this implementation is not an unbounded or asynchronous export service.
+
+Use libraft's native snapshot storage, not copied live RocksDB files. Installed
+0.22.1 creates/syncs temporary snapshot/configuration files, publishes both, fsyncs the
+Raft directory, then removes eligible old segments and fsyncs again. Only its successful
+persistence callback permits in-memory compaction and snapshot acknowledgments. Native
+storage errors fail-stop (74) before successful callback; allocation I/O may be retried
+by libraft, and a persistent stall does not become a successful checkpoint. Cancellation
+on shutdown preserves ordinary library cleanup. Unknown export data refuses capture
+and leaves the previous checkpoint/log intact.
+
+The configured automatic threshold is 128 committed log entries and trailing retention
+is 16 entries, in both modes. Leaders and followers use the same real libraft lifecycle.
+The uid-only `raft_checkpoint` request first commits a real leader barrier and requests
+a checkpoint. Its response says **checkpoint_requested**, not durable completion. Poll
+`raft_status.snapshot_index` until it reaches the returned index; the status index
+changes only after native persistence succeeds. A new leader may require retrying the
+request. Read/write semantics and unsupported-operation fences remain unchanged.
+
+Before native snapshot persistence, decode and validate the full artifact and outer
+term/index/membership. Before modifying RocksDB, verify that all existing committed
+requests/receipts are a prefix of the incoming history. The entire old replicated
+key set is deleted and the new set inserted in **one synchronous WAL-enabled WriteBatch**.
+All local keys stay untouched; unknown local keys abort replacement. No file binding,
+physical fragment, counter, WBL/MCL, credential or failure diagnostic is copied.
+An uncertain RocksDB error marks the engine uncertain and immediately exits 74; never
+acknowledge application. The already persisted Raft snapshot remains recoverable.
+
+Startup first verifies existing bindings and the complete RocksDB control chain,
+then validates the checkpoint, membership and retained log. If RocksDB is ahead of
+the checkpoint, validate its prefix against the checkpoint and each newer applied
+command against retained receipts; never roll it back. If it is behind (e.g. killed
+between native persistence and installation), atomically restore from the validated
+checkpoint. If it is equal, verify exact replicated records before skipping a redundant
+write. Retained entries replay using original actual positions and idempotency records.
+A previous metadata-application failure inside compacted history must have the exact
+term/index receipt in the checkpoint. No missing history is recreated and no existing
+node is bootstrapped or initialized again. Missing/corrupt required artifacts refuse
+startup; operator restoration from verified backups is separate work.
+
+Two version-pinned receive guards handle native 0.22.1 lifecycle issues. Append commit
+hints remain limited to the local durable log prefix (Commit 5). Snapshot messages
+that overlap capture or installation are released and deferred by dropping the message;
+the actual leader retries. This avoids the native pending-capture bug and duplicate-
+installation buffer leak. No votes, quorum decisions, terms or leadership are invented.
+Tests exercise the guards under actual repeated snapshot transfer and sanitizers.
+
+## Compatibility, retention and operator procedure
+
+Cluster peers require **HGRP v3**. Commit 6 peers (v2) cannot restore checkpoints and
+must not join a compacting group. Stop/upgrade all members together and restart with
+the same stores, identities and manifest, without --initialize or --prepare-cluster.
+Existing full-history stores use unchanged keys, values, command/control schemas and
+bindings. There is no legacy database adoption or automatic schema migration. Once
+checkpointing compacts history, an executable lacking checkpoint support must refuse
+recovery; downgrade is unsupported. Keep recoverable backups of both Raft artifacts
+and RocksDB, plus original bindings and group manifest, for each node.
+
+libraft retains its latest two complete checkpoints and the needed trailing/suffix
+segments; no application-level file deletion is added. **All** requests, deterministic
+results and receipts are retained inside snapshots and RocksDB, including conflicting
+request-ID results and counter state. No time-based pruning, GC or version reclamation
+is permitted. Consequently history grows and may reach the bounded snapshot cap;
+checkpoint creation then refuses without compacting further. Safe history pruning and
+larger/streamed formats need separate review. Production remains disabled.
+
+Filesystem snapshots, SQL ownership migration/projections, dynamic membership/join,
+namespace/content publication, inode identity conversion and physical reclamation are
+not enabled. Future filesystem snapshots must persist namespace/version/CAS reachability
+in authoritative records before inclusion in checkpoints; checkpoint retention does
+not define user-visible filesystem retention. A fresh replacement member cannot use
+this work to adopt a lost identity/history; only verified existing members catch up.
+
+Native recovery artifacts live in `raft_dir`, where libraft atomically manages the
+configuration, segments and checkpoint files together. The independently owned
+`snapshot_dir` remains reserved for its existing artifact responsibility; no redundant
+uncoordinated mirror of the Raft snapshot is created there. Native transport receives
+a complete payload before the application validates HGRS bounds; this work does not
+turn libraft's existing transport into a hardened streaming service for hostile peers.
+
+## Verification commands
+
+```sh
+make -C hive/guard test-snapshots
+SANITIZE=1 bash hive/guard/tests/run_snapshot_tests.sh
+make -C hive/guard test-config test-raft-codec test-metadata-txn
+make -C hive/guard test-raft-integration test-cluster test-metadata-routing
+bash hive/guard/tests/run_erasure_code_tests.sh
+```
+
+The tests use real RocksDB and libraft. Fault binaries wrap repository observability,
+RocksDB writes and native libuv temporary-write/segment-unlink calls. They kill actual
+processes inside persistence/compaction, cut real TCP transfers, and inject uncertain
+write outcomes; they do not replace consensus or supply simulated snapshot contents.

@@ -8,7 +8,7 @@ for directory in ('guard','common'):
     for source in (root/directory).glob('*.c'):
         text=source.read_text()
         assert not raw_sql.search(text) or source.name=='hive_common_sql_policy.c',source
-        assert not raw_kv.search(text) or source.name in ('hive_guard_kv.c','hive_guard_txn.c'),source
+        assert not raw_kv.search(text) or source.name in ('hive_guard_kv.c','hive_guard_txn.c','hive_guard_snapshot_store.c'),source
 codec=(root/'guard/hive_guard_raft_opcodes.def').read_text()
 policy=(root/'guard/hive_guard_mutations.def').read_text()
 ops=set(re.findall(r'^HG_RAFT_OPCODE\((\w+),',codec,re.M))
@@ -25,6 +25,7 @@ print('PASS raw SQL/KV sink accounting, every opcode classified and every declar
 for filename,allowed in {
     'hive_guard_kv.c':{'hg_kv_legacy_commit','hg_kv_alloc_estripe_id','hg_kv_put_estripe_chunk','get_next_auto_increment_id'},
     'hive_guard_txn.c':{'persist'},
+    'hive_guard_snapshot_store.c':{'hg_snapshot_install'},
 }.items():
     source=(root/'guard'/filename).read_text()
     definitions=list(re.finditer(r'(?m)^(?:static\s+)?(?:inline\s+)?(?:[A-Za-z_]\w*\s+)+\**([A-Za-z_]\w*)\s*\([^;{}]*\)\s*\{',source))

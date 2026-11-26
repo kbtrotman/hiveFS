@@ -1,11 +1,11 @@
-# Multi-node cluster-test mode (Stage 0 Commits 5–6)
+# Multi-node cluster-test mode (Stage 0 Commits 5–7)
 
 Cluster-test and single-node development use the same installed C libraft 0.22.1
 adapter, HGRC codec, deterministic FSM, RocksDB transaction engine, idempotency
 records, and fail-stop recovery. Cluster-test enables explicit multi-member topology;
 it does not enable production or the legacy metadata mutation endpoints. No quorum
-or leader is simulated. Checkpoints, snapshots, log compaction and full namespace
-routing remain subsequent stages.
+or leader is simulated. Raft metadata checkpoints and compaction are documented in [CHECKPOINTS.md](CHECKPOINTS.md).
+Filesystem snapshots and full namespace routing remain subsequent work.
 
 ## Prepare one group, then initialize fresh members
 
@@ -110,9 +110,9 @@ store mixing or shared checkpoint directories. Development's accepted v1 binding
 files and its persisted metadata formats remain unchanged and recover directly.
 
 After libraft's own TCP handshake, cluster-test peers exchange a 40-byte preface:
-`HGRP`, BE version u16=2, reserved u16=0, 32-byte manifest digest.
-Commit 5 used version 1. Commit 6 rejects those peers before message delivery
-because opcode 54 is new; upgrade all members together without reinitialization.
+`HGRP`, BE version u16=3, reserved u16=0, 32-byte manifest digest.
+Commits 5/6 used versions 1/2. Commit 7 rejects both: older peers cannot restore
+checkpoints. Upgrade all members together without reinitialization.
 See [METADATA_ROUTING.md](METADATA_ROUTING.md). The wrapper checks
 configured peer ID/address and the full preface before passing streams to libraft.
 A different cluster ID, topology, or genesis incarnation cannot exchange Raft
@@ -238,6 +238,6 @@ This makes no new 4+2 EC or physical-node-loss tolerance claim. Each storage pro
 currently also has an explicit Raft role; a pure storage-only process outside Raft
 membership is not introduced here.
 
-Keep all Raft history and metadata receipts until checkpoint/log-retention work.
-No snapshot/install, compaction, production readiness, dynamic reconfiguration,
-legacy write routing, or existing-store migration is implemented by Commit 5.
+Raft metadata checkpoint/install/compaction is enabled by Commit 7. Keep all metadata
+receipts; let libraft manage its recoverable artifacts. Production, filesystem snapshots,
+dynamic reconfiguration, full legacy write routing and existing-store migration remain disabled.

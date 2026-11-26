@@ -2,6 +2,7 @@
 #include "hive_guard_consensus.h"
 #include "hive_guard_raft_codec.h"
 #include "hive_guard_metadata.h"
+#include "hive_guard_raft_snapshot.h"
 #include "hive_guard_kv.h"
 #include <raft.h>
 #include <raft/uv.h>
@@ -19,7 +20,7 @@ struct job {
     struct hg_meta_result result;
     uint8_t *command;size_t command_length;
     char key[HG_CLUSTER_SETTING_KEY_MAX],value[HG_CLUSTER_SETTING_VALUE_MAX];
-    bool submitted,done,result_ready;int status;unsigned references;
+    bool submitted,done,result_ready,checkpoint;int status;unsigned references;
 };
 static struct {
     struct raft raft;struct raft_io io;struct raft_fsm fsm;
@@ -105,6 +106,7 @@ static size_t setting_key(const char *name,uint8_t key[80])
 static uint64_t entry_term(uint64_t index)
 {
     const struct raft_trail *t = &c.raft.trail;
+    if (index==t->snapshot.index)return t->snapshot.term;
     if (!t->size || index <= t->offset) return 0;
     for (unsigned i = t->front; i != t->back; i = (i+1) % t->size)
         if (t->records[i].index >= index) return t->records[i].term;
@@ -160,13 +162,7 @@ static int apply(struct raft_fsm *fsm, const struct raft_buffer *buf, void **out
     return 0;
 }
 
-static int snapshot(struct raft_fsm *fsm, struct raft_buffer **bufs, unsigned *n)
-{ (void)fsm; (void)bufs; (void)n; return RAFT_BUSY; }
-static int restore(struct raft_fsm *fsm, struct raft_buffer *buf)
-{ (void)fsm; (void)buf; return RAFT_INVALID; }
-
-/* Load validation happens before raft_start can apply anything. No snapshots or
- * log-prefix deletion are enabled until checkpoint integration in Commit 7. */
+/* Verify checkpoint, durable receipts and all retained history before recovery. */
 static int load(struct raft_io *io, raft_term *term, raft_id *vote,
                 struct raft_snapshot **snap, raft_index *start,
                 struct raft_entry **entries, size_t *n)
@@ -174,14 +170,15 @@ static int load(struct raft_io *io, raft_term *term, raft_id *vote,
     int rc = c.load(io, term, vote, snap, start, entries, n);
     if (rc) return rc;
     struct hg_meta_position durable;
-    if (*snap || *start != 1 || hg_meta_store_applied(&durable) ||
-        !*n ||
-        (*n && (*entries)[0].type != RAFT_CHANGE)) {
-        fprintf(stderr, "hive_guard: incompatible Raft history or metadata; recovery refused\n");
-        /* Fail closed, before writes/start. OS releases library-owned load data. */
+    if (hg_meta_store_applied(&durable) ||
+        (*snap ? hg_raft_snapshot_loaded(*snap,durable) || *start>(*snap)->index+1 :
+            *start!=1 || !*n || (*entries)[0].type!=RAFT_CHANGE)) {
+        fprintf(stderr,"hive_guard: incompatible checkpoint/Raft history or metadata; recovery refused\n");
         _exit(75);
     }
-    bool matched=durable.index==0,failed_matched=c.failed_index==0;
+    bool matched=durable.index==0 || (*snap && durable.index<=(*snap)->index);
+    bool failed_matched=c.failed_index==0 || (*snap && c.failed_index<=(*snap)->index &&
+        hg_raft_snapshot_covers(*snap,(struct hg_meta_position){c.failed_term,c.failed_index}));
     for (size_t i = 0; i < *n; ++i) {
         const struct raft_entry *e = &(*entries)[i];
         uint64_t index = *start+i;
@@ -189,14 +186,7 @@ static int load(struct raft_io *io, raft_term *term, raft_id *vote,
             struct raft_configuration conf;
             raft_configuration_init(&conf);
             rc = raft_configuration_decode(&e->buf,&conf);
-            bool matches=!rc && conf.n==c.member_count;
-            for(size_t k=0;matches && k<c.member_count;++k) {
-                bool found=false;
-                for(unsigned j=0;j<conf.n;++j) if(conf.servers[j].id==c.members[k].id &&
-                    conf.servers[j].role==(c.members[k].voter?RAFT_VOTER:RAFT_STANDBY) &&
-                    !strcmp(conf.servers[j].address,c.members[k].address)) found=true;
-                if(!found) matches=false;
-            }
+            bool matches=!rc && hg_raft_snapshot_membership(&conf,index);
             raft_configuration_close(&conf);
             if (!matches) {
                 fprintf(stderr,"hive_guard: persisted membership differs from the explicit initial configuration; recovery refused\n");
@@ -242,6 +232,14 @@ static int load(struct raft_io *io, raft_term *term, raft_id *vote,
  * and only libraft decides commitment. The FSM keeps its independent guard. */
 static void receive(struct raft_io *io,struct raft_message *message)
 {
+    /* libraft 0.22.1 has an unsafe pending-install branch during capture. Drop
+     * overlapping transfers and release their buffers; let the real leader retry
+     * after capture/install finishes. The native duplicate-install branch leaks. */
+    if(message->type==RAFT_INSTALL_SNAPSHOT && (c.raft.legacy.snapshot_taking ||
+        c.raft.snapshot.installing || c.raft.legacy.snapshot_install)) {
+        raft_configuration_close(&message->install_snapshot.conf);
+        raft_free(message->install_snapshot.data.base);return;
+    }
     if(message->type==RAFT_APPEND_ENTRIES &&
        message->append_entries.leader_commit>c.raft.last_stored)
         message->append_entries.leader_commit=c.raft.last_stored;
@@ -288,7 +286,8 @@ static void publish(void)
     c.ready=false;
     struct hg_consensus_status s={.ready=c.ready,.leader=leader,
         .stored=c.raft.last_stored,.committed=c.raft.commit_index,.applied=c.raft.last_applied,
-        .term=c.raft.current_term,.application_failures=c.failures};
+        .term=c.raft.current_term,.application_failures=c.failures,
+        .snapshot_index=c.raft.trail.snapshot.index,.snapshot_term=c.raft.trail.snapshot.term};
     const char *address=NULL;raft_id id=0;raft_leader(&c.raft,&id,&address);s.leader_id=id;
     c.ready=recovered() && (leader ? c.leader_ready_term==c.raft.current_term :
         raft_state(&c.raft)==RAFT_FOLLOWER && id!=0);
@@ -346,7 +345,8 @@ static void read_barrier_done(struct raft_barrier *req,int status)
 {
     struct job *job=req->data;
     int rc=raft_status(status);
-    if(!rc)rc=hg_consensus_read_local_setting(job->key,job->value);
+    if(!rc && job->checkpoint)hg_raft_snapshot_request();
+    else if(!rc)rc=hg_consensus_read_local_setting(job->key,job->value);
     finish(job,rc);
 }
 static void startup_barrier_done(struct raft_barrier *req,int status)
@@ -437,9 +437,10 @@ int hg_consensus_start(const struct hg_runtime_config *cfg,const struct hg_clust
     c.uv_initialized=true;raft_uv_set_auto_recovery(&c.io,false);
     c.load=c.io.load;c.io.load=load;c.append=c.io.append;c.io.append=append;
     c.start=c.io.start;c.io.start=io_start;
-    c.fsm=(struct raft_fsm){.version=1,.apply=apply,.snapshot=snapshot,.restore=restore};
+    hg_raft_snapshot_init(&c.raft,&c.io,cfg,bootstrap?bootstrap->digest:NULL);
+    c.fsm=(struct raft_fsm){.version=1,.apply=apply,.snapshot=hg_raft_snapshot_capture,.restore=hg_raft_snapshot_restore};
     if((rc=raft_init(&c.raft,&c.io,&c.fsm,cfg->node_id,c.address)))goto fail;
-    c.raft_initialized=true;raft_set_snapshot_threshold(&c.raft,UINT_MAX);
+    c.raft_initialized=true;raft_set_snapshot_threshold(&c.raft,128);raft_set_snapshot_trailing(&c.raft,16);
     raft_set_pre_vote(&c.raft,true);
     if(cfg->initialize && !bootstrap) {
         struct raft_configuration conf;raft_configuration_init(&conf);
@@ -450,6 +451,7 @@ int hg_consensus_start(const struct hg_runtime_config *cfg,const struct hg_clust
         event("initialized",1);
     }
     if((rc=raft_start(&c.raft)))goto fail;
+    hg_raft_snapshot_started();
     if((rc=uv_timer_init(&c.loop,&c.timer)))goto fail;
     c.timer_initialized=true;uv_timer_start(&c.timer,tick,10,10);c.running=true;
     if((rc=pthread_create(&c.thread,NULL,run,NULL))){c.running=false;goto fail;}
@@ -517,4 +519,12 @@ int hg_consensus_read_setting(const char *key,char value[HG_CLUSTER_SETTING_VALU
     strcpy(job->key,key);int rc=execute(job);
     pthread_mutex_lock(&c.mutex);if(!rc)strcpy(value,job->value);release(job);
     pthread_mutex_unlock(&c.mutex);return rc;
+}
+
+int hg_consensus_checkpoint(uint64_t *index)
+{
+    struct job *job=calloc(1,sizeof(*job));if(!job)return -ENOMEM;
+    job->checkpoint=true;int rc=execute(job);
+    pthread_mutex_lock(&c.mutex);if(!rc && index)*index=job->barrier.index;
+    release(job);pthread_mutex_unlock(&c.mutex);return rc;
 }

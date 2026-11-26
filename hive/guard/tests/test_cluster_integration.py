@@ -21,6 +21,7 @@ class RaftNetwork:
         self.ports=ports
         self.loop=asyncio.new_event_loop()
         self.connections={}
+        self.cut_snapshot_once=set();self.cut_observed=set()
         self.isolated=set()
         self.servers=[]
         self.thread=threading.Thread(target=self.loop.run_forever,daemon=True)
@@ -47,10 +48,15 @@ class RaftNetwork:
             remote.write(preamble)
             await remote.drain()
             async def copy(src,dst):
+                tail=b''
                 while True:
                     data=await src.read(65536)
                     if not data or source in self.isolated or target in self.isolated:
                         return
+                    if target in self.cut_snapshot_once and b'HGRS' in tail+data:
+                        self.cut_snapshot_once.remove(target);self.cut_observed.add(target)
+                        dst.write(data[:max(1,len(data)//2)]);await dst.drain();return
+                    tail=(tail+data)[-3:]
                     dst.write(data)
                     await dst.drain()
             tasks=[asyncio.create_task(copy(reader,remote)),asyncio.create_task(copy(upstream,writer))]

@@ -128,3 +128,7 @@ test-cluster: $(MAIN)
 .PHONY: test-metadata-routing
 test-metadata-routing: $(MAIN)
 	bash tests/run_metadata_routing_tests.sh
+
+.PHONY: test-snapshots
+test-snapshots: $(MAIN)
+	bash tests/run_snapshot_tests.sh

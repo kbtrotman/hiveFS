@@ -55,7 +55,7 @@ never finishes interrupted initialization or re-bootstraps automatically.
 Normal recovery opens an existing database with create-if-missing disabled, verifies
 its transaction control chain, and verifies every already-applied metadata command
 against its exact Raft term/index/identity/fingerprint receipt. An applied position
-absent from the log, mismatched receipts, snapshots, truncated prefixes, incompatible
+absent from verified checkpoint/history, mismatched receipts, unverified truncated prefixes, incompatible
 commands or identities stop startup. No synthetic applied index is created. The
 single voter obtains leadership through libraft. A committed startup barrier forces
 replay of prior log entries before readiness. Previously persisted metadata commands
@@ -67,12 +67,12 @@ configuration entries can leave gaps between metadata positions. RocksDB's posit
 libraft's `last_applied` can be greater after a barrier. They need not be numerically
 equal. Neither is fast-forwarded from the other.
 
-Snapshots/log compaction and Raft snapshot transfer are deliberately unavailable until
-Commit 7. The threshold is set to UINT_MAX and the FSM snapshot callback refuses the
-operation. Retain the complete Raft log and RocksDB receipts; do not manually prune
-them. Corrupt segment auto-recovery is disabled: corruption is a diagnostic, not
-permission to discard possibly committed history. Disk-space bounds/retention remain
-an operational limitation of this stage.
+Stage 0 Commit 7 enables verified Raft metadata checkpoints, installation and native
+log compaction in both supported modes. See [CHECKPOINTS.md](CHECKPOINTS.md) for the
+portable format, prefix validation, retention, atomic installation and recovery rules.
+The automatic threshold is 128 entries with 16 trailing entries. Retain all RocksDB
+receipts/idempotency records; never manually prune logs or checkpoints. Corrupt segment
+auto-recovery remains disabled. User-visible filesystem snapshots remain unavailable.
 
 ## Enabled interfaces and records
 

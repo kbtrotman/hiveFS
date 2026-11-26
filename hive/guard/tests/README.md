@@ -208,3 +208,18 @@ fragments.
 
 Upgrade all guard readers before enabling writes with this version: older
 readers do not understand the new replica header. Existing data is not rewritten.
+
+## Raft metadata checkpoints (Stage 0 Commit 7)
+
+Run `make -C hive/guard test-snapshots` or
+`SANITIZE=1 bash hive/guard/tests/run_snapshot_tests.sh`. The C suite uses real
+RocksDB for deterministic encoding, malformed/integrity/control validation, uncertain
+write/reopen, transactional counters, concurrent exports and physical isolation.
+The Python suite uses real independent libraft/RocksDB guards: single-node restart
+and retained replay, empty metadata checkpoints, corrupted artifacts, native segment
+unlink crash points, lagging learner installation, leader replacement, physical bytes/
+counters, partial transfers, install crashes and writes failing before/after persistence.
+Three voters plus one learner still need two voters for commitment. The fault executable
+interposes libuv segment unlink to kill during actual native compaction; no consensus
+algorithm or disk persistence is mocked. Old peer prefaces v1/v2 are explicitly rejected.
+See [CHECKPOINTS.md](../CHECKPOINTS.md) for format/ownership and supported recovery.

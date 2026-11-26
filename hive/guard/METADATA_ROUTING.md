@@ -96,11 +96,12 @@ duplicates and unused native fields are rejected; integer widths and bounds do n
 depend on C layout. Existing HGRC commands, transaction records, `gs` keys and HGSV
 values are unchanged. The prior zero transport padding rule remains in force.
 
-Cluster peers now require **HGRP preface version 2** with the same 40-byte framing
+Commit 6 introduced **HGRP preface version 2** with the same 40-byte framing
 and manifest digest. Version 1 peers cannot apply opcode 54 and are rejected before
 Raft message delivery; they are not allowed to vote/persist commands they cannot
 interpret. Stop/upgrade all members together using their existing state and manifest;
 restart without --initialize. Mixed Commit 5/6 cluster operation is unsupported.
+Commit 7 now requires v3 for checkpoint support; see [CHECKPOINTS.md](CHECKPOINTS.md).
 Old on-disk opcode-53 histories and binding/control records remain readable. Once
 opcode 54 is committed, an older executable cannot safely recover that history and
 must reject it. There is no automatic migration, genesis replacement or production

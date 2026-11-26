@@ -1,0 +1,189 @@
+#include "hive_guard_snapshot_store.h"
+#include "hive_guard_txn_internal.h"
+#include "hive_guard_kv_internal.h"
+#include "hive_guard_metadata.h"
+#include <errno.h>
+#include <openssl/evp.h>
+#include <stdlib.h>
+#include <string.h>
+
+static uint64_t get(const uint8_t *p,unsigned n)
+{uint64_t x=0;for(unsigned i=0;i<n;++i)x=x<<8|p[i];return x;}
+static void put(uint8_t *p,uint64_t x,unsigned n)
+{for(unsigned i=0;i<n;++i)p[i]=x>>(8*(n-i-1));}
+static int sha(const void *p,size_t n,uint8_t out[32])
+{unsigned size=0;return EVP_Digest(p,n,out,&size,EVP_sha256(),NULL) && size==32?0:-EIO;}
+static int order(const void *a,size_t na,const void *b,size_t nb)
+{int rc=memcmp(a,b,na<nb?na:nb);return rc?rc:(na>nb)-(na<nb);}
+int hg_snapshot_record_class(const void *key,size_t n,const void *value,size_t length,uint64_t cluster)
+{
+    const uint8_t *k=key,*v=value;
+    if(!k || !n || n>HG_META_MAX_KEY || (!v && length))return -EBADMSG;
+    if(n>=2 && !memcmp(k,"ed",2))return n==10 && length && length<=4u*1024u*1024u?0:-EBADMSG;
+    if(n>=2 && !memcmp(k,"ea",2))return n==6 && length==4?0:-EBADMSG;
+    if(length>HG_META_MAX_VALUE)return -E2BIG;
+    if(n>=5 && !memcmp(k,HG_META_CONTROL_PREFIX,5))return n>=7 && k[5]==1 && k[6]>=1 && k[6]<=5?1:-EPROTONOSUPPORT;
+    if(n>=2 && !memcmp(k,"gs",2)) {
+        if(n<15 || memcmp(k,"gs\0\1",4) || get(k+4,8)!=cluster || get(k+12,2)!=n-14 || n-14>=64 ||
+           length<8 || memcmp(v,"HGSV\0\1",6) || get(v+6,2)!=length-8 || length-8>=256 ||
+           memchr(k+14,0,n-14) || memchr(v+8,0,length-8))return -EBADMSG;
+        char name[64]={0},text[256]={0};memcpy(name,k+14,n-14);memcpy(text,v+8,length-8);
+        return hg_guard_setting_key_is_valid(name) && hg_guard_setting_value_is_valid(text)?1:-EBADMSG;
+    }
+    return -EOPNOTSUPP;
+}
+void hg_snapshot_view_close(struct hg_snapshot_view *v)
+{free(v->records);memset(v,0,sizeof(*v));}
+int hg_snapshot_decode(const void *bytes,size_t length,uint64_t cluster,const uint8_t group[32],struct hg_snapshot_view *out)
+{
+    if(!bytes || !group || !out || !cluster || length<HG_SNAPSHOT_HEADER+32 || length>HG_SNAPSHOT_MAX_BYTES)return -EMSGSIZE;
+    const uint8_t *b=bytes;uint8_t hash[32];struct hg_snapshot_view v={0};
+    if(memcmp(b,"HGRS",4) || get(b+6,2))return -EBADMSG;
+    if(get(b+4,2)!=1)return -EPROTONOSUPPORT;
+    if(get(b+8,8)!=cluster || memcmp(b+56,group,32))return -EXDEV;
+    v.cluster=cluster;memcpy(v.group,group,32);
+    v.checkpoint=(struct hg_meta_position){get(b+16,8),get(b+24,8)};
+    v.metadata=(struct hg_meta_position){get(b+32,8),get(b+40,8)};
+    v.count=get(b+48,4);
+    if(!v.checkpoint.term || !v.checkpoint.index || v.checkpoint.index==UINT64_MAX || (!v.metadata.term!=!v.metadata.index) ||
+       v.metadata.term>v.checkpoint.term || v.metadata.index>v.checkpoint.index ||
+       v.count<2 || v.count>HG_SNAPSHOT_MAX_RECORDS || get(b+52,4)!=length-HG_SNAPSHOT_HEADER-32)return -EBADMSG;
+    int rc=sha(b,length-32,hash);
+    if(rc || memcmp(hash,b+length-32,32))return rc?rc:-EBADMSG;
+    v.records=calloc(v.count,sizeof(*v.records));if(!v.records)return -ENOMEM;
+    size_t cursor=HG_SNAPSHOT_HEADER,end=length-32;
+    for(size_t i=0;i<v.count;++i) {
+        if(end-cursor<8){rc=-EMSGSIZE;break;}
+        struct hg_snapshot_record *r=&v.records[i];r->key_length=get(b+cursor,4);r->length=get(b+cursor+4,4);cursor+=8;
+        if(r->key_length>end-cursor || r->length>end-cursor-r->key_length){rc=-EMSGSIZE;break;}
+        r->key=b+cursor;r->value=r->key+r->key_length;cursor+=r->key_length+r->length;
+        rc=hg_snapshot_record_class(r->key,r->key_length,r->value,r->length,cluster);
+        if(rc!=1){rc=rc<0?rc:-EBADMSG;break;}rc=0;
+        if(i && order(v.records[i-1].key,v.records[i-1].key_length,r->key,r->key_length)>=0){rc=-EBADMSG;break;}
+    }
+    if(!rc && cursor!=end)rc=-EBADMSG;
+    if(!rc)rc=hg_meta_snapshot_controls(v.records,v.count,v.metadata);
+    if(rc){hg_snapshot_view_close(&v);return rc;}*out=v;return 0;
+}
+int hg_snapshot_export(uint64_t cluster,const uint8_t group[32],struct hg_meta_position checkpoint,uint8_t **out,size_t *length)
+{
+    if(!out || !length || !group || !cluster)return -EINVAL;
+    *out=NULL;*length=0;
+    if(hg_kv_metadata_owned())return -EDEADLK;
+    rocksdb_t *db=hg_kv_metadata_lock();
+    int rc=!db?-ENODEV:hg_kv_metadata_state()!=HG_KV_META_READY?-EUCLEAN:0;
+    const rocksdb_snapshot_t *snapshot=rc?NULL:rocksdb_create_snapshot(db);
+    if(!rc && !snapshot)rc=-ENOMEM;
+    hg_kv_metadata_unlock();if(rc)return rc;
+    /* The lifetime guard owns db; shutdown follows the Raft thread. Physical
+     * writes may continue while this pinned sequence is streamed into the buffer. */
+    rocksdb_readoptions_t *ro=rocksdb_readoptions_create();
+    if(!ro){rocksdb_release_snapshot(db,snapshot);return -ENOMEM;}
+    rocksdb_readoptions_set_snapshot(ro,snapshot);
+    rocksdb_iterator_t *it=rocksdb_create_iterator(db,ro);
+    if(!it){rocksdb_readoptions_destroy(ro);rocksdb_release_snapshot(db,snapshot);return -ENOMEM;}
+    size_t used=HG_SNAPSHOT_HEADER,capacity=4096,count=0;uint8_t *b=calloc(1,capacity);
+    if(!b)rc=-ENOMEM;
+    for(rocksdb_iter_seek_to_first(it);!rc && rocksdb_iter_valid(it);rocksdb_iter_next(it)) {
+        size_t n,m;const char *key=rocksdb_iter_key(it,&n),*value=rocksdb_iter_value(it,&m);
+        int kind=hg_snapshot_record_class(key,n,value,m,cluster);
+        if(kind<0){rc=kind;break;}if(!kind)continue;
+        if(++count>HG_SNAPSHOT_MAX_RECORDS || n+m+8>HG_SNAPSHOT_MAX_BYTES-32-used){rc=-E2BIG;break;}
+        size_t need=used+8+n+m+32;
+        if(need>capacity) {
+            size_t next=capacity*2;if(next<need)next=need;if(next>HG_SNAPSHOT_MAX_BYTES)next=HG_SNAPSHOT_MAX_BYTES;
+            uint8_t *p=realloc(b,next);if(!p){rc=-ENOMEM;break;}b=p;capacity=next;
+        }
+        put(b+used,n,4);put(b+used+4,m,4);used+=8;memcpy(b+used,key,n);used+=n;memcpy(b+used,value,m);used+=m;
+        if(n==7 && !memcmp(key,"\0HGTX\1\2",7) && m==56)memcpy(b+32,value+8,16);
+    }
+    char *error=NULL;rocksdb_iter_get_error(it,&error);if(error){rocksdb_free(error);rc=-EIO;}
+    rocksdb_iter_destroy(it);rocksdb_readoptions_destroy(ro);rocksdb_release_snapshot(db,snapshot);
+    if(!rc) {
+        memcpy(b,"HGRS\0\1\0\0",8);put(b+8,cluster,8);put(b+16,checkpoint.term,8);put(b+24,checkpoint.index,8);
+        put(b+48,count,4);put(b+52,used-HG_SNAPSHOT_HEADER,4);memcpy(b+56,group,32);rc=sha(b,used,b+used);
+    }
+    struct hg_snapshot_view view={0};
+    if(!rc)rc=hg_snapshot_decode(b,used+32,cluster,group,&view);
+    hg_snapshot_view_close(&view);
+    if(rc){free(b);return rc;}*out=b;*length=used+32;return 0;
+}
+int hg_snapshot_store_matches(const struct hg_snapshot_view *v,bool prefix_only)
+{
+    if(hg_kv_metadata_owned())return -EDEADLK;
+    rocksdb_t *db=hg_kv_metadata_lock();int rc=!db?-ENODEV:hg_kv_metadata_state()!=HG_KV_META_READY?-EUCLEAN:0;
+    rocksdb_readoptions_t *ro=rocksdb_readoptions_create();
+    if(!ro){hg_kv_metadata_unlock();return -ENOMEM;}
+    for(size_t i=0;!rc && i<v->count;++i) {
+        const struct hg_snapshot_record *r=&v->records[i];
+        if(prefix_only && !(r->key_length>=7 && !memcmp(r->key,HG_META_CONTROL_PREFIX,5) &&
+            (r->key[6]==1 || r->key[6]==3 || r->key[6]==5)))continue;
+        size_t n=0;char *error=NULL;char *value=rocksdb_get(db,ro,(const char *)r->key,r->key_length,&n,&error);
+        if(error || !value || n!=r->length || memcmp(value,r->value,n))rc=-EUCLEAN;
+        rocksdb_free(value);rocksdb_free(error);
+    }
+    if(!rc) {
+        rocksdb_iterator_t *it=rocksdb_create_iterator(db,ro);size_t count=0;
+        for(rocksdb_iter_seek_to_first(it);!rc && rocksdb_iter_valid(it);rocksdb_iter_next(it)) {
+            size_t n,m;const char *key=rocksdb_iter_key(it,&n),*value=rocksdb_iter_value(it,&m);
+            int kind=hg_snapshot_record_class(key,n,value,m,v->cluster);if(kind<0)rc=kind;else count+=kind;
+        }
+        char *error=NULL;rocksdb_iter_get_error(it,&error);if(error)rc=-EIO;rocksdb_free(error);rocksdb_iter_destroy(it);
+        if(!rc && !prefix_only && count!=v->count)rc=-EUCLEAN;
+    }
+    rocksdb_readoptions_destroy(ro);hg_kv_metadata_unlock();return rc;
+}
+static const struct hg_snapshot_record *find_record(const struct hg_snapshot_view *v,const void *key,size_t length)
+{
+    size_t lo=0,hi=v->count;
+    while(lo<hi){size_t mid=lo+(hi-lo)/2;int c=order(v->records[mid].key,v->records[mid].key_length,key,length);if(c<0)lo=mid+1;else hi=mid;}
+    return lo<v->count && !order(v->records[lo].key,v->records[lo].key_length,key,length)?&v->records[lo]:NULL;
+}
+int hg_snapshot_install(const struct hg_snapshot_view *v)
+{
+    if(!v || !v->records || v->count<2 || v->count>HG_SNAPSHOT_MAX_RECORDS ||
+       !v->checkpoint.term || !v->checkpoint.index || v->metadata.index>v->checkpoint.index ||
+       v->metadata.term>v->checkpoint.term)return -EINVAL;
+    for(size_t i=0;i<v->count;++i) {
+        const struct hg_snapshot_record *r=&v->records[i];
+        if(hg_snapshot_record_class(r->key,r->key_length,r->value,r->length,v->cluster)!=1 ||
+           (i && order(v->records[i-1].key,v->records[i-1].key_length,r->key,r->key_length)>=0))return -EBADMSG;
+    }
+    if(hg_kv_metadata_owned())return -EDEADLK;
+    int validation=hg_meta_snapshot_controls(v->records,v->count,v->metadata);if(validation)return validation;
+    rocksdb_t *db=hg_kv_metadata_lock();int rc=!db?-ENODEV:hg_kv_metadata_state()!=HG_KV_META_READY?-EUCLEAN:0;
+    rocksdb_writebatch_t *batch=rocksdb_writebatch_create();rocksdb_readoptions_t *ro=rocksdb_readoptions_create();
+    if(!batch || !ro){if(batch)rocksdb_writebatch_destroy(batch);if(ro)rocksdb_readoptions_destroy(ro);hg_kv_metadata_unlock();return -ENOMEM;}
+    rocksdb_iterator_t *it=rc?NULL:rocksdb_create_iterator(db,ro);
+    if(!rc && !it)rc=-ENOMEM;
+    if(!rc)for(rocksdb_iter_seek_to_first(it);!rc && rocksdb_iter_valid(it);rocksdb_iter_next(it)) {
+        size_t n,m;const char *key=rocksdb_iter_key(it,&n),*value=rocksdb_iter_value(it,&m);
+        int kind=hg_snapshot_record_class(key,n,value,m,v->cluster);
+        if(kind<0)rc=kind;
+        else if(kind) {
+            /* A received checkpoint must extend every locally committed
+             * receipt/request, never erase a conflicting committed prefix. */
+            if(n>=7 && !memcmp(key,HG_META_CONTROL_PREFIX,5) && (key[6]==1 || key[6]==3 || key[6]==5)) {
+                const struct hg_snapshot_record *r=find_record(v,key,n);
+                if(!r || r->length!=m || memcmp(r->value,value,m)){rc=-EUCLEAN;break;}
+            }
+            if(n==7 && !memcmp(key,"\0HGTX\1\2",7) && (m!=56 || get((const uint8_t *)value+16,8)>v->metadata.index)) {rc=-ESTALE;break;}
+            rocksdb_writebatch_delete(batch,key,n);
+        }
+    }
+    char *error=NULL;if(it)rocksdb_iter_get_error(it,&error);if(error){rocksdb_free(error);rc=-EIO;}
+    if(it)rocksdb_iter_destroy(it);
+    rocksdb_readoptions_destroy(ro);
+    for(size_t i=0;!rc && i<v->count;++i) {
+        const struct hg_snapshot_record *r=&v->records[i];
+        rocksdb_writebatch_put(batch,(const char *)r->key,r->key_length,(const char *)r->value,r->length);
+    }
+    if(!rc) {
+        rocksdb_writeoptions_t *wo=rocksdb_writeoptions_create();
+        if(!wo){rocksdb_writebatch_destroy(batch);hg_kv_metadata_unlock();return -ENOMEM;}
+        rocksdb_writeoptions_set_sync(wo,1);rocksdb_writeoptions_disable_WAL(wo,0);
+        error=NULL;rocksdb_write(db,wo,batch,&error);rocksdb_writeoptions_destroy(wo);
+        if(error){rocksdb_free(error);rc=-EIO;hg_kv_metadata_set_state(HG_KV_META_UNCERTAIN);}
+    }
+    rocksdb_writebatch_destroy(batch);hg_kv_metadata_unlock();return rc;
+}

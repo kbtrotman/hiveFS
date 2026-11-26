@@ -192,10 +192,16 @@ static void request(const struct hg_runtime_config *cfg, const char *input, size
         snprintf(response,4096,"{\"status\":0,\"ready\":%s,\"leader\":%s,\"stored\":%"PRIu64
                  ",\"committed\":%"PRIu64",\"applied\":%"PRIu64",\"metadata_index\":%"PRIu64
                  ",\"metadata_term\":%"PRIu64",\"term\":%"PRIu64",\"leader_id\":%"PRIu64
-                 ",\"leader_address\":\"%s\",\"voters\":%u,\"quorum\":%u,\"application_failures\":%"PRIu64"}",
+                 ",\"leader_address\":\"%s\",\"voters\":%u,\"quorum\":%u,\"application_failures\":%"PRIu64",\"snapshot_index\":%"PRIu64",\"snapshot_term\":%"PRIu64"}",
                  s.ready?"true":"false",s.leader?"true":"false",s.stored,s.committed,s.applied,s.metadata.index,
-                 s.metadata.term,s.term,s.leader_id,s.leader_address,s.voters,s.quorum,s.application_failures);
+                 s.metadata.term,s.term,s.leader_id,s.leader_address,s.voters,s.quorum,s.application_failures,s.snapshot_index,s.snapshot_term);
         hive_config_free(root); return;
+    } else if(!rc && op && !strcmp(op,"raft_checkpoint")) {
+        rc=hg_consensus_checkpoint(&index);
+        if(!rc) {
+            snprintf(response,4096,"{\"status\":0,\"checkpoint_requested\":true,\"index\":%"PRIu64"}",index);
+            hive_config_free(root);return;
+        }
     } else if (!rc && op && (!strcmp(op,"setting_put") || !strcmp(op,"settings_txn"))) {
         struct RaftCmd cmd={0};
         if(!strcmp(op,"settings_txn"))rc=settings_request(cfg,root,&cmd);

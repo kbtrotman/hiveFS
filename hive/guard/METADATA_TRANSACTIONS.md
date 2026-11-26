@@ -235,3 +235,10 @@ recognition and write refusal in this version cannot retrofit older executables.
 inventing an application position. The adapter performs a Raft barrier first.
 `hg_kv_open_existing()` disables create-if-missing for recovery. These additions
 change no transaction-control or legacy metadata formats.
+
+## Raft checkpoint integration (Commit 7)
+
+[CHECKPOINTS.md](CHECKPOINTS.md) describes portable, validated capture/installation.
+The metadata applied position still denotes an actual metadata command; a later Raft
+checkpoint can include barriers without changing that control record. All request,
+result, counter and receipt history survives compaction and atomic restore.

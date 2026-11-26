@@ -1,4 +1,5 @@
 #include "hive_guard_txn.h"
+#include "hive_guard_txn_internal.h"
 #include "hive_guard_kv_internal.h"
 
 #include <errno.h>
@@ -632,4 +633,63 @@ int hg_meta_txn_commit(struct hg_meta_txn **ptr, struct hg_meta_result *out)
     }
     hg_meta_txn_abort(ptr);
     return rc;
+}
+
+/* Snapshot validation reuses the transaction record decoders, not native layouts.
+ * Binary lookup keeps full receipt/request validation bounded by O(n log n). */
+static const struct hg_snapshot_record *snapshot_find(const struct hg_snapshot_record *r,size_t count,const void *key,size_t length)
+{
+    size_t lo=0,hi=count;
+    while(lo<hi) {
+        size_t m=lo+(hi-lo)/2,n=r[m].key_length<length?r[m].key_length:length;
+        int c=memcmp(r[m].key,key,n);
+        if(!c)c=(r[m].key_length>length)-(r[m].key_length<length);
+        if(c<0)lo=m+1;else hi=m;
+    }
+    return lo<count && r[lo].key_length==length && !memcmp(r[lo].key,key,length)?&r[lo]:NULL;
+}
+int hg_meta_snapshot_controls(const struct hg_snapshot_record *rows,size_t count,struct hg_meta_position position)
+{
+    uint8_t key[15];key_header(key,MANIFEST);
+    const struct hg_snapshot_record *m=snapshot_find(rows,count,key,7);
+    if(!m || m->length!=sizeof(manifest) || memcmp(m->value,manifest,sizeof(manifest)))return -EBADMSG;
+    key_header(key,APPLIED);m=snapshot_find(rows,count,key,7);
+    if(!m || m->length!=56 || memcmp(m->value,"HGAP\0\1\0\0",8) ||
+       get_be(m->value+8,8)!=position.term || get_be(m->value+16,8)!=position.index)return -EBADMSG;
+    uint8_t expected[32],last[32]={0};memcpy(expected,m->value+24,32);
+    struct hg_meta_position previous={0};
+    if(!position.term!=!position.index)return -EBADMSG;
+    for(size_t i=0;i<count;++i) {
+        const struct hg_snapshot_record *s=&rows[i];const uint8_t *k=s->key;
+        if(s->key_length<5 || memcmp(k,HG_META_CONTROL_PREFIX,5))continue;
+        if(s->key_length<7 || k[5]!=1)return -EPROTONOSUPPORT;
+        unsigned kind=k[6];
+        if(kind==MANIFEST || kind==APPLIED) {if(s->key_length!=7)return -EBADMSG;continue;}
+        if(kind==COUNTER) {
+            uint64_t a,b,c;
+            if(s->key_length<10 || s->key_length>9+HG_META_MAX_IDENTITY || get_be(k+7,2)!=s->key_length-9 || !position.index)return -EBADMSG;
+            int rc=counter_decode(s->value,s->length,&a,&b,&c);if(rc)return rc;
+            continue;
+        }
+        if(kind!=REQUEST && kind!=RECEIPT)return -EPROTONOSUPPORT;
+        struct record r;int rc=decode_record(s->value,s->length,&r);if(rc)return rc;
+        if(r.position.index>position.index || r.position.term>position.term)return -EUCLEAN;
+        if(kind==REQUEST) {
+            if(!identity_key_valid(k,s->key_length) || s->key_length!=r.key_length || memcmp(k,r.key,r.key_length) ||
+               !same_position(r.position,r.original) || r.result.code==HG_META_REQUEST_REUSED)return -EUCLEAN;
+            receipt_key(key,r.position.index);m=snapshot_find(rows,count,key,15);
+            if(!m || m->length!=s->length || memcmp(m->value,s->value,s->length))return -EUCLEAN;
+        } else {
+            if(s->key_length!=15 || get_be(k+7,8)!=r.position.index || !same_position(previous,r.previous))return -EUCLEAN;
+            m=snapshot_find(rows,count,r.key,r.key_length);struct record original;
+            if(!m || decode_record(m->value,m->length,&original) || !same_position(original.position,r.original))return -EUCLEAN;
+            if(r.result.code==HG_META_REQUEST_REUSED) {
+                if(!memcmp(r.fingerprint,original.fingerprint,32) || r.result.length)return -EUCLEAN;
+            } else if(memcmp(r.fingerprint,original.fingerprint,32) || r.result.code!=original.result.code ||
+                      r.result.length!=original.result.length || memcmp(r.result.data,original.result.data,r.result.length))return -EUCLEAN;
+            rc=digest("HGTX.receipt.v1",s->value,s->length,last);if(rc)return rc;
+            previous=r.position;
+        }
+    }
+    return same_position(previous,position) && !memcmp(last,expected,32)?0:-EUCLEAN;
 }
