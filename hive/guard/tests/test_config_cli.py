@@ -21,6 +21,8 @@ class ConfigurationCLI(unittest.TestCase):
         self.env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin")}
         if "LD_LIBRARY_PATH" in os.environ:
             self.env["LD_LIBRARY_PATH"] = os.environ["LD_LIBRARY_PATH"]
+        for option in ('ASAN_OPTIONS','UBSAN_OPTIONS'):
+            if option in os.environ:self.env[option]=os.environ[option]
         self.config = self.members(1)
         self.config.update(mode="development", cluster_id=18446744073709551615,
                            storage_node_id=1, data_dir=str(self.root / "node1"))

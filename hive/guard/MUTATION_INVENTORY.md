@@ -130,3 +130,40 @@ counter names in existing control records, with internal reservation opcode 55.
 It enables no namespace/object creation or public allocation endpoint. The old
 next_id_counter and all physical/VFS allocation remain unchanged. Every one of
 the current 36 codec opcodes remains explicitly classified.
+
+## Commit 9 integrated boundary audit
+
+Rechecked against Commit 8 (`c06869b2`) and the consolidated acceptance suites.
+The original tables above retain their before-conversion findings. Current sinks
+and their reachable owners are summarized below; no namespace handler is activated.
+
+| Persistence surface | Reachable owner / gate | Integrated verification |
+| --- | --- | --- |
+| Authoritative settings writes/deletes | Control -> typed metadata routing -> HGRC 53/54 -> real Raft -> transaction batch; no arbitrary-key RPC | Routing tests: conditional multi-key conflicts, failover and retry; Stage 0 response-order trace |
+| Internal logical reservations | HGRC 55 -> same FSM -> typed staging + transaction controls; no normal allocation RPC | Allocation scope/exhaustion/replay/failover tests; normal endpoint refusal, including sanitizer-linked unwrapped guard |
+| RocksDB managed transactions | Metadata mutex and sync WAL batch; request/result/receipt/applied-position together | Real DB transaction suite: preconditions, atomic representative inode+dentry, process interruption, uncertain writes |
+| Snapshot replacement | Validated HGRS/outer Raft membership and receipt/counter-prefix checks -> single sync batch | Snapshot transfer/install/crash tests; allocation high-water rollback rejection and local physical preservation |
+| Recovery/replay | Bound existing stores and native Raft history/checkpoints; no initialization on restart | Single-node/cluster/checkpoint recovery and missing/corrupt history refusal |
+| Legacy KV setters and raw RocksDB sinks | Managed-store ownership fences; legacy helper use remains offline/unmanaged only | Mutation audit and linked direct-write fence tests; unchanged legacy record preservation |
+| SQL connect/query/transaction and legacy helper effects | Guard installs SQL runtime fence before legacy services; typed authoritative FSM never consults SQL | Linked wrappers observe no SQL queries/connect/commit; external SQL tools are outside this fence |
+| Old guard TCP, Unix legacy handlers and join/snapshot control | Old metadata server refuses startup; unsupported typed dispositions and data-only TCP control rejection | Routing/dispatch tests, unchanged digest for unsupported requests, historical transfer paths remain disabled |
+| MCL/WBL/map/segmentation publication and reclamation | Legacy authoritative-looking publication/coalescer paths fenced; journal primitives remain local/offline | Mutation source audit and side-effect fence tests; no log marker is accepted as a Raft commit |
+| Leases/sessions/tokens/certificates/rebalance | Unsupported public paths; no legacy worker activation | Explicit unsupported dispatch and direct helper fences; no simulated success |
+| Physical fragment bytes and allocator | Node-local ed/ea writes only; data listener/fragment_allocate; no namespace/CAS publication | EC/placement/transport and cluster independence tests; diagnostic metadata digest unchanged by local allocation |
+| Local bindings/manifest/failure diagnostic/socket ownership | Initialization/operations only, outside replicated KV; exclusive fresh creation and lifetime locks | Identity/topology/rebootstrap refusal; socket collision/alias/concurrent-claim tests; production populated-path sentinel |
+| Test-only injection/allocation bridge | Separate linked binaries, not normal daemon switches/endpoints; real codec/FSM/Raft/KV unchanged | Normal endpoint rejection; real process fault and recovery tests, sanitizer variants |
+| GUI/backend ORM, bootstrap installer, DBA SQL tools | Independent SQL/control-plane writers; not intercepted by guard policy and not authoritative for enabled gs/control records | Source ownership review only; no live external SQL migration/ACL qualification claimed |
+| Hi-Command, Linux cache, tools | Client-local staging/cache interfaces; no backend authority conversion | Reviewed as external boundaries; untouched in Commit 9, outside this infrastructure acceptance run |
+
+The socket audit found a real operational ownership bug: a second guard could unlink
+the first guard's live same-UID Unix socket. Commit 9 adds an owner-only persistent
+empty sidecar flock, canonical parent resolution, live-listener probing and inode-
+checked cleanup. It is a local endpoint lock, not a new distributed metadata lock.
+It never truncates/adopts nonempty or symlink/hard-linked lock files. Other mutation
+classifications and persisted formats are unchanged. The tests establish managed
+guard boundaries, not enforcement against arbitrary independent processes with DB
+credentials or filesystem access.
+
+See [STAGE0_ARCHITECTURE.md](STAGE0_ARCHITECTURE.md) for source responsibilities,
+[STAGE0_VERIFICATION.md](STAGE0_VERIFICATION.md) for acceptance coverage and limits,
+and [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md) for remaining contracts.

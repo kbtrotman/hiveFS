@@ -4,9 +4,10 @@ This is a command encoding, not an inode identity conversion or a new persistent
 metadata layout. The codec is independent of operating mode and storage. It does
 not read clocks, generate randomness, open databases or apply mutations.
 
-Normal guard startup remains blocked. Real Raft integration and its mandatory
-single-node durability/restart gate remain scheduled for Commit 4. Existing
-handlers are not yet an atomic, deterministic, durable metadata state machine.
+Current Stage 0 runtime supports explicit development and cluster-test through real
+Raft and the atomic metadata FSM. Production and legacy filesystem operations remain
+blocked. This v1 encoding remains current; enabled command/disposition and interface
+boundaries are documented in [STAGE0_ARCHITECTURE.md](STAGE0_ARCHITECTURE.md).
 
 ## Envelope
 
@@ -14,6 +15,11 @@ Every message contains exactly one 16-byte envelope and its complete payload.
 All unsigned integers are big endian; opaque byte arrays keep their byte order.
 There is no native structure padding, pointer, `sizeof(struct)` serialization,
 implicit terminator or trailing data.
+
+The libraft UV adapter wraps canonical HGRC bytes in an 8-byte-aligned entry and
+validates only zero transport padding outside the envelope before calling this
+decoder. Padding is not part of the canonical fingerprint or payload schema;
+the codec itself still requires the exact envelope length. See [REAL_RAFT.md](REAL_RAFT.md).
 
 | Offset | Width | Meaning |
 | --- | --- | --- |
@@ -143,8 +149,10 @@ With valid output arguments, errors leave a NULL buffer and zero length.
 `hg_raft_command_decode()` validates into a private temporary and publishes the
 output only on complete success. Failure leaves the caller's output untouched.
 `hg_raft_command_dispatch()` invokes exactly one supplied handler after a complete
-decode; `hg_raft_apply_encoded()` uses it with the existing production switch.
-Handler errors propagate without becoming success. These APIs are not commit APIs.
+decode. Handler errors propagate without becoming success. These APIs are not commit
+APIs. The legacy `hg_raft_apply_encoded()` gateway now validates then refuses mutation;
+it is not a direct state-machine entry point. Actual application is owned by the
+real consensus FSM and typed metadata routing.
 
 Error classes use negative errno values: EINVAL for invalid native arguments,
 EMSGSIZE for truncated input, E2BIG for oversized messages, EBADMSG for malformed
@@ -153,13 +161,12 @@ EOPNOTSUPP for unknown opcodes/algorithms or unsupported mutations, and ENOMEM f
 allocation failure. A malformed payload can return EOPNOTSUPP when its algorithm
 code is unknown; callers must treat every nonzero result as failure.
 
-All 33 registered command shapes have codecs. Only 14 have existing handlers:
-PUT_BLOCK, PUT_INODE, PUT_DIRENT, PUT_SETTING, PUT_SESSION, SESSION_CLEANUP,
-PUT_JOIN_NODE, STORAGE_NODE_UPDATE, SNAPSHOT_MARK, LEASE_MAKE, LEASE_RENEW,
-LEASE_RELEASE, NEW_TOKEN and EXPIRE_TOKEN. The other 19 return EOPNOTSUPP before
-submission or mutation; they no longer fall through or report successful no-ops.
-Existing handlers still need the later transaction, authoritative-routing and
-checkpoint stages. Their availability is not a durability or replay-safety claim.
+All 36 registered command shapes have codecs. The current real FSM enables only
+PUT_SETTING_TXN (53), SETTINGS_TXN (54) and RESERVE_IDS_INTERNAL (55). The last has
+no normal public allocation endpoint. Every opcode has an explicit disposition in
+`hive_guard_mutations.def`; all legacy direct-apply gateways reject mutation.
+Historical namespace/SQL/session/security handler scaffolding is not enabled by
+codec support. See [METADATA_ROUTING.md](METADATA_ROUTING.md).
 
 DELETE_INODE keeps code 9 **only inside the new versioned envelope**. ATOMIC_RENAME
 uses previously unused code 52. All unversioned native-structure records, including
@@ -168,10 +175,8 @@ their original meaning, so no automatic import, reinterpretation or migration is
 provided. The unused `cluster_make_sec` and `join_node` union alternatives have no
 independent opcode and cannot be selected by guessing a structure layout.
 
-PUT_DIRENT still represents the legacy 32-bit directory-reference command. Its
-handler explicitly promotes those existing values into the existing volume dentry
-instead of casting incompatible structures. The source has no entry-type, flags
-or update-time fields; those destination fields are zero/unknown. A future command
+PUT_DIRENT still represents the legacy 32-bit directory-reference command and remains
+disabled. Its source has no entry-type, flags or update-time fields. A future command
 must explicitly represent complete 64-bit identity references and required metadata
 rather than overloading this shape or silently narrowing larger IDs.
 
@@ -186,8 +191,8 @@ rewritten. Alternate packed-layout tests exercise messages only, never disk reco
 Opcode 54 SETTINGS_TXN adds bounded canonical conditional guard-admin edits without
 changing any earlier opcode or the HGRC v1 envelope. The exact payload, atomically
 persisted outcome and peer capability upgrade are in [METADATA_ROUTING.md](METADATA_ROUTING.md).
-The registry now contains 35 commands; only 53 and 54 have enabled authoritative
-handlers. Other codecs remain useful for explicit compatibility/error detection.
+At Commit 6 the registry contained 35 commands; 53 and 54 enabled guard-admin settings.
+Other legacy codecs remain useful for explicit compatibility/error detection.
 
 ## Commit 8 internal reservation command
 

@@ -153,3 +153,30 @@ identity binding, recovery, the limited control socket and blocked legacy
 endpoints. Cluster-test runtime is now supported with Commit 5
 [shared preparation and recovery](CLUSTER_TEST.md); production remains unavailable;
 `--check-config` remains read-only in every mode.
+
+## Stage 0 acceptance boundary
+
+Production remains the safe default and requires at least four configured storage
+members. Storage and Raft membership are separate lists: four storage members may
+use three voters and one learner (quorum two voters), or another explicitly validated
+Raft configuration. Each running guard currently needs a Raft role; this does not
+introduce a pure storage-only daemon. No mode/array size implies physical 4+2 failure
+tolerance. Production normal startup and --initialize still refuse before touching
+configured stores or starting listeners.
+
+`--check-config` validates structure, identities, roles, endpoint conflicts and path
+relationships. Actual store bindings, permissions, immutable manifest contents and
+recoverable histories are checked by the enabled development/cluster-test runtime;
+a successful structural check is not a production deployment certificate.
+
+The local control socket now has a lifetime owner-only empty `.owner.lock` sidecar
+in its canonical parent directory. Keep this file in place; never unlink a lock file
+of a running guard. It is not authoritative metadata and carries no protocol/schema
+version. A live listener, conflicting owner, nonempty/untrusted lock file or invalid
+socket endpoint is refused rather than replaced. Ordinary restart can reuse its empty
+unlocked sidecar and remove a confirmed stale socket.
+
+The consolidated entry point is `make -C hive/guard test-stage0`, with
+`SANITIZE=1` for ASan/UBSan. See [STAGE0_ARCHITECTURE.md](STAGE0_ARCHITECTURE.md),
+[STAGE0_VERIFICATION.md](STAGE0_VERIFICATION.md) and
+[PRODUCTION_READINESS.md](PRODUCTION_READINESS.md) for the current boundary.

@@ -23,7 +23,10 @@ read -r -a mysql_libs <<< "$(mysql_config --libs)"
 gcc -std=gnu11 -g -Wall -Wextra -Werror "${san[@]}" "${mysql_flags[@]}" \
     -c "$guard_dir/tests/raft_integration_faults.c" -o "$build/faults.o"
 bridge=()
+normal_binary="$build/guard"
 if [[ ${HG_ALLOCATION_TESTS:-0} == 1 ]]; then
+    g++ "${san[@]}" "${objects[@]}" "${libs[@]}" "${mysql_libs[@]}" -o "$build/plain_guard"
+    normal_binary="$build/plain_guard"
     gcc -std=gnu11 -g -Wall -Wextra -Werror "${san[@]}" "${mysql_flags[@]}" \
         -c "$guard_dir/tests/allocation_integration_bridge.c" -o "$build/allocation_bridge.o"
     bridge=("$build/allocation_bridge.o" -Wl,--wrap=hg_guard_control_request)
@@ -46,5 +49,5 @@ if [[ ${HG_MUTATION_FENCES:-0} == 1 ]]; then
     "$build/fences" "$build/fence-db"
     python3 "$guard_dir/tests/test_mutation_audit.py"
 fi
-HIVE_GUARD_BINARY="$build/guard" HIVE_GUARD_FAULT_BINARY="$build/fault_guard" \
+NORMAL_HIVE_GUARD_BINARY="$normal_binary" HIVE_GUARD_BINARY="$build/guard" HIVE_GUARD_FAULT_BINARY="$build/fault_guard" \
     python3 "${HG_RAFT_TEST_MODULE:-$guard_dir/tests/test_raft_integration.py}" "$@"

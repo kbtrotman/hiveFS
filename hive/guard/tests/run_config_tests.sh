@@ -11,7 +11,7 @@ fi
     "$repo_root/hive/common/hive_common_config.c" \
     "$repo_root/hive/guard/hive_guard_config.c" \
     "$repo_root/hive/guard/tests/test_config.c" -o "$test_build/test_config"
-env -i PATH="$PATH" "$test_build/test_config"
+env -i PATH="$PATH" ASAN_OPTIONS="${ASAN_OPTIONS:-}" UBSAN_OPTIONS="${UBSAN_OPTIONS:-}" "$test_build/test_config"
 if [[ ${SANITIZE:-0} == 1 ]]; then
     read -r -a mysql_flags <<< "$(mysql_config --cflags)"
     # Exercise the real entry point and backend with startup refusal fixtures;

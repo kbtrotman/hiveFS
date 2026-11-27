@@ -1,3 +1,14 @@
+## Complete Stage 0 acceptance (Commit 9)
+
+Run `make -C hive/guard test-stage0`, then
+`SANITIZE=1 make -C hive/guard test-stage0`. This delegates once to the existing
+runners below, adds narrow production/socket/response safeguards, and retains JSON,
+summary, per-suite logs, pass/fail/skip accounting and total duration. Required skips
+or sanitizer diagnostics prevent acceptance. Run one acceptance job per checkout.
+See [STAGE0_VERIFICATION.md](../STAGE0_VERIFICATION.md) for dependencies, permissions,
+coverage limits and targeted reruns, and [STAGE0_ARCHITECTURE.md](../STAGE0_ARCHITECTURE.md)
+for the delivered baseline. No production or Stage 1 activation is implied.
+
 ## Typed metadata routing and mutation fences (Stage 0 Commit 6)
 
 ```sh

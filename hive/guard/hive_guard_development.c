@@ -18,6 +18,7 @@
 #include <fcntl.h>
 #include <inttypes.h>
 #include <unistd.h>
+#include <limits.h>
 
 static volatile sig_atomic_t stopping;
 static void stop_signal(int sig) { (void)sig; stopping = 1; }
@@ -131,26 +132,59 @@ static bool full(int fd, void *buf, size_t len, bool writing)
     }
     return !len;
 }
+/* A canonical, owner-only sidecar serializes filesystem endpoint ownership,
+ * including parent aliases and separate network namespaces. It contains no
+ * metadata and is never unlinked: replacing a locked inode would break flock. */
+static int control_owner(const char *path)
+{
+    char parent[HG_CONFIG_PATH_SIZE],resolved[PATH_MAX],lock_path[PATH_MAX];
+    strcpy(parent,path);char *slash=strrchr(parent,'/');const char *name=strrchr(path,'/')+1;
+    if(slash==parent)slash[1]=0;else *slash=0;
+    if(!realpath(parent,resolved))return -errno;
+    int n=snprintf(lock_path,sizeof(lock_path),"%s%s%s.owner.lock",resolved,!strcmp(resolved,"/")?"":"/",name);
+    if(n<0 || (size_t)n>=sizeof(lock_path))return -ENAMETOOLONG;
+    int fd=open(lock_path,O_RDWR|O_CREAT|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC,0600);
+    if(fd<0)return -errno;
+    struct stat st;
+    if(fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_uid!=getuid() || st.st_nlink!=1 || st.st_size || (st.st_mode&0077)) {
+        close(fd);return -EACCES;
+    }
+    if(flock(fd,LOCK_EX|LOCK_NB)){int rc=errno==EWOULDBLOCK?-EADDRINUSE:-errno;close(fd);return rc;}
+    return fd;
+}
+static int stale_control_socket(const char *path)
+{
+    struct stat before,after;
+    if(lstat(path,&before))return errno==ENOENT?0:-errno;
+    if(!S_ISSOCK(before.st_mode) || before.st_uid!=getuid())return -EEXIST;
+    int fd=socket(AF_UNIX,SOCK_STREAM|SOCK_NONBLOCK|SOCK_CLOEXEC,0);if(fd<0)return -errno;
+    struct sockaddr_un address={.sun_family=AF_UNIX};strcpy(address.sun_path,path);
+    int rc=connect(fd,(struct sockaddr *)&address,sizeof(address));int error=errno;close(fd);
+    if(!rc || error==EINPROGRESS || error==EAGAIN || error==EALREADY)return -EADDRINUSE;
+    if(error!=ECONNREFUSED)return -error;
+    if(lstat(path,&after) || before.st_dev!=after.st_dev || before.st_ino!=after.st_ino)return -EAGAIN;
+    return unlink(path)?-errno:0;
+}
 static int serve(const struct hg_runtime_config *cfg)
 {
-    struct stat st;
-    if (!lstat(cfg->guard_socket,&st)) {
-        if (!S_ISSOCK(st.st_mode) || st.st_uid != getuid()) return -EEXIST;
-        if (unlink(cfg->guard_socket)) return -errno;
-    } else if (errno != ENOENT) return -errno;
-    int fd = socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0);
-    if (fd < 0) return -errno;
-    struct sockaddr_un addr = {.sun_family = AF_UNIX}; strcpy(addr.sun_path,cfg->guard_socket);
-    if (bind(fd,(struct sockaddr *)&addr,sizeof(addr)) || chmod(cfg->guard_socket,0600) || listen(fd,8)) {
-        int rc = -errno; close(fd); return rc;
-    }
+    int owner=control_owner(cfg->guard_socket);
+    if(owner<0){fprintf(stderr,"hive_guard: control socket already claimed or unavailable (%d): %s\n",owner,cfg->guard_socket);return owner;}
+    int rc=stale_control_socket(cfg->guard_socket);
+    if(rc){fprintf(stderr,"hive_guard: control socket cannot replace a live/invalid endpoint (%d): %s\n",rc,cfg->guard_socket);close(owner);return rc;}
+    int fd=socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0);
+    if(fd<0){rc=-errno;close(owner);return rc;}
+    struct sockaddr_un addr={.sun_family=AF_UNIX};strcpy(addr.sun_path,cfg->guard_socket);
+    if(bind(fd,(struct sockaddr *)&addr,sizeof(addr))){rc=-errno;close(fd);close(owner);return rc;}
+    struct stat bound;
+    if(lstat(cfg->guard_socket,&bound)){rc=-errno;close(fd);close(owner);return rc;}
+    if(chmod(cfg->guard_socket,0600) || listen(fd,8)){rc=-errno;goto closed;}
     fprintf(stderr,"hive_guard: %s guard control listening; consult raft_status for readiness: %s\n",hg_mode_name(cfg->mode),cfg->guard_socket);
     while (!stopping) {
         struct pollfd p = {fd,POLLIN,0};
-        int rc = poll(&p,1,100);
-        if (rc < 0 && errno == EINTR) continue;
-        if (rc < 0) break;
-        if (!rc) continue;
+        int polled=poll(&p,1,100);
+        if(polled<0 && errno==EINTR)continue;
+        if(polled<0){rc=-errno;break;}
+        if(!polled)continue;
         int client = accept4(fd,NULL,NULL,SOCK_CLOEXEC);
         if (client < 0) continue;
         struct timeval timeout = {.tv_sec = 2};
@@ -170,13 +204,17 @@ static int serve(const struct hg_runtime_config *cfg)
         }
         close(client);
     }
-    close(fd); unlink(cfg->guard_socket); return 0;
+closed:
+    close(fd);
+    struct stat current;
+    if(!lstat(cfg->guard_socket,&current) && current.st_dev==bound.st_dev && current.st_ino==bound.st_ino)unlink(cfg->guard_socket);
+    close(owner);return rc;
 }
 
 int hg_development_run(const struct hg_runtime_config *cfg)
 {
     if (cfg->mode == HG_MODE_PRODUCTION) {
-        fprintf(stderr,"hive_guard: production startup is disabled in Stage 0 Commit 5\n");
+        fprintf(stderr,"hive_guard: production startup is disabled pending production-readiness work\n");
         return EXIT_FAILURE;
     }
     hifs_sql_disable_runtime(); /* Install before any legacy worker/SQL connection. */

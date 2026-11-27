@@ -136,3 +136,7 @@ test-snapshots: $(MAIN)
 .PHONY: test-allocation
 test-allocation: $(MAIN)
 	bash tests/run_allocation_tests.sh
+
+.PHONY: test-stage0
+test-stage0:
+	python3 tests/run_stage0_tests.py $(STAGE0_ARGS)
