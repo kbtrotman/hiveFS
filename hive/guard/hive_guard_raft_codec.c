@@ -311,6 +311,14 @@ static int payload(struct cursor *c, struct RaftCmd *cmd)
         if (!c->encode) j->raft_replay = (int32_t)replay;
         return 0;
     }
+    case HG_OP_RESERVE_IDS_INTERNAL: {
+        struct RaftAllocationTxn *t=&cmd->u.allocation;
+        U16(t->request_length);
+        if(!t->request_length || t->request_length>sizeof(t->request))return -EINVAL;
+        TRY(blob(c,t->request,t->request_length));U64(t->cluster_id);U8(t->kind);U64(t->origin_volume_id);U64(t->count);
+        return t->cluster_id && t->count && (t->kind==1 || t->kind==2) &&
+            (t->kind==1?t->origin_volume_id==0:t->origin_volume_id!=0)?0:-EINVAL;
+    }
     case HG_OP_SETTINGS_TXN: {
         struct RaftSettingsTxn *t=&cmd->u.settings_txn;
         U16(t->request_length);

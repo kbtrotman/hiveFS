@@ -352,6 +352,12 @@ struct RaftSettingsTxn {
     struct RaftSettingEdit edits[HG_SETTING_EDITS_MAX];
 };
 
+/* Internal reservation command. Normal control endpoints never expose it. */
+struct RaftAllocationTxn {
+    uint16_t request_length;uint8_t request[128];
+    uint64_t cluster_id,origin_volume_id,count;
+    uint8_t kind;
+};
 struct RaftCmd {
     uint8_t op_type;
     uint8_t reserved[3];
@@ -368,6 +374,7 @@ struct RaftCmd {
         struct RaftClusterSetting setting;
         struct RaftSettingTxn setting_txn;
         struct RaftSettingsTxn settings_txn;
+        struct RaftAllocationTxn allocation;
         struct RaftClusterCert  cluster_cert;
         struct RaftClusterAudit cluster_audit;
         struct RaftJoinSec join_sec;

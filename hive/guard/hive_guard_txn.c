@@ -1,5 +1,6 @@
 #include "hive_guard_txn.h"
 #include "hive_guard_txn_internal.h"
+#include "hive_guard_allocation.h"
 #include "hive_guard_kv_internal.h"
 
 #include <errno.h>
@@ -236,10 +237,8 @@ static int verify_store(rocksdb_t *db)
         if (k[6] == MANIFEST || k[6] == APPLIED) {
             if (klen != 7) rc = -EBADMSG;
         } else if (k[6] == COUNTER) {
-            uint64_t minimum, maximum, last;
-            if (klen < 10 || klen > 9 + HG_META_MAX_IDENTITY || get_be(k + 7, 2) != klen - 9 || !applied.index)
-                rc = -EBADMSG;
-            else rc = counter_decode(v, vlen, &minimum, &maximum, &last);
+            if(!applied.index)rc=-EBADMSG;
+            else rc=hg_meta_counter_record_validate(k,klen,v,vlen,0);
         } else if (k[6] == REQUEST || k[6] == RECEIPT) {
             struct record r;
             rc = decode_record(v, vlen, &r);
@@ -555,6 +554,8 @@ int hg_meta_txn_reserve_counter(struct hg_meta_txn *tx, const void *name, size_t
     int rc = ready(tx); if (rc) return rc;
     if (!name || !length || length > HG_META_MAX_IDENTITY || !minimum || minimum > maximum || !count || !first)
         return failure(tx, -EINVAL);
+    rc=hg_allocation_name_validate(name,length,minimum,maximum,0);
+    if(rc)return failure(tx,rc);
     uint8_t key[9 + HG_META_MAX_IDENTITY]; key_header(key, COUNTER);
     put_be(key + 7, length, 2); memcpy(key + 9, name, length);
     uint8_t *value; size_t n;
@@ -666,9 +667,8 @@ int hg_meta_snapshot_controls(const struct hg_snapshot_record *rows,size_t count
         unsigned kind=k[6];
         if(kind==MANIFEST || kind==APPLIED) {if(s->key_length!=7)return -EBADMSG;continue;}
         if(kind==COUNTER) {
-            uint64_t a,b,c;
-            if(s->key_length<10 || s->key_length>9+HG_META_MAX_IDENTITY || get_be(k+7,2)!=s->key_length-9 || !position.index)return -EBADMSG;
-            int rc=counter_decode(s->value,s->length,&a,&b,&c);if(rc)return rc;
+            if(!position.index)return -EBADMSG;
+            int rc=hg_meta_counter_record_validate(k,s->key_length,s->value,s->length,0);if(rc)return rc;
             continue;
         }
         if(kind!=REQUEST && kind!=RECEIPT)return -EPROTONOSUPPORT;
@@ -692,4 +692,33 @@ int hg_meta_snapshot_controls(const struct hg_snapshot_record *rows,size_t count
         }
     }
     return same_position(previous,position) && !memcmp(last,expected,32)?0:-EUCLEAN;
+}
+
+int hg_meta_counter_record_validate(const void *key,size_t length,const void *value,size_t size,uint64_t cluster)
+{
+    const uint8_t *k=key;
+    if(!key || !value || length<10 || length>9+HG_META_MAX_IDENTITY || memcmp(k,"\0HGTX\1\4",7) || get_be(k+7,2)!=length-9)return -EBADMSG;
+    uint64_t minimum,maximum,last;int rc=counter_decode(value,size,&minimum,&maximum,&last);
+    return rc?rc:hg_allocation_name_validate(k+9,length-9,minimum,maximum,cluster);
+}
+int hg_meta_store_validate_counters(uint64_t cluster)
+{
+    if(!cluster)return -EINVAL;
+    if(hg_kv_metadata_owned())return -EDEADLK;
+    rocksdb_t *db=hg_kv_metadata_lock();
+    int rc=!db?-ENODEV:hg_kv_metadata_state()!=HG_KV_META_READY?-EUCLEAN:0;
+    rocksdb_readoptions_t *ro=rocksdb_readoptions_create();
+    if(!ro){hg_kv_metadata_unlock();return -ENOMEM;}
+    rocksdb_iterator_t *it=rc?NULL:rocksdb_create_iterator(db,ro);
+    if(!rc && !it)rc=-ENOMEM;
+    const char prefix[]="\0HGTX\1\4";
+    if(!rc)for(rocksdb_iter_seek(it,prefix,7);!rc && rocksdb_iter_valid(it);rocksdb_iter_next(it)) {
+        size_t n,m;const char *k=rocksdb_iter_key(it,&n),*v=rocksdb_iter_value(it,&m);
+        if(n<7 || memcmp(k,prefix,7))break;
+        rc=hg_meta_counter_record_validate(k,n,v,m,cluster);
+    }
+    char *error=NULL;if(it)rocksdb_iter_get_error(it,&error);
+    if(error){rocksdb_free(error);rc=-EIO;}
+    if(it)rocksdb_iter_destroy(it);
+    rocksdb_readoptions_destroy(ro);hg_kv_metadata_unlock();return rc;
 }

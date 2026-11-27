@@ -116,7 +116,7 @@ term/index/membership. Before modifying RocksDB, verify that all existing commit
 requests/receipts are a prefix of the incoming history. The entire old replicated
 key set is deleted and the new set inserted in **one synchronous WAL-enabled WriteBatch**.
 All local keys stay untouched; unknown local keys abort replacement. No file binding,
-physical fragment, counter, WBL/MCL, credential or failure diagnostic is copied.
+physical fragment, node-local counter, WBL/MCL, credential or failure diagnostic is copied.
 An uncertain RocksDB error marks the engine uncertain and immediately exits 74; never
 acknowledge application. The already persisted Raft snapshot remains recoverable.
 
@@ -141,7 +141,7 @@ Tests exercise the guards under actual repeated snapshot transfer and sanitizers
 
 ## Compatibility, retention and operator procedure
 
-Cluster peers require **HGRP v3**. Commit 6 peers (v2) cannot restore checkpoints and
+Cluster peers now require **HGRP v4** for Commit 8 allocation support. Older peers cannot apply all commands and
 must not join a compacting group. Stop/upgrade all members together and restart with
 the same stores, identities and manifest, without --initialize or --prepare-cluster.
 Existing full-history stores use unchanged keys, values, command/control schemas and
@@ -186,3 +186,12 @@ The tests use real RocksDB and libraft. Fault binaries wrap repository observabi
 RocksDB writes and native libuv temporary-write/segment-unlink calls. They kill actual
 processes inside persistence/compaction, cut real TCP transfers, and inject uncertain
 write outcomes; they do not replace consensus or supply simulated snapshot contents.
+
+## Typed allocation counters (Commit 8)
+
+[ALLOCATION.md](ALLOCATION.md) defines the reserved HGAC counter-name namespace in
+existing HGCT v1 records. Checkpoint classification checks its exact scope/schema/
+cluster/policy. Installation also refuses absent, changed-policy or lower high-water
+counters; skipped restore of an ahead-of-checkpoint store also verifies that local
+counters have not fallen below checkpoint values. This extends validation without changing HGRS or counter record formats,
+raising limits, pruning receipts, or including node-local physical counters.

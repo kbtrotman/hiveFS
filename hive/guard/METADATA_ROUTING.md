@@ -173,3 +173,11 @@ change; they do not claim those operations are implemented. A C harness checks
 managed direct-writer and side-effect fences with real RocksDB and SQL sentinels,
 without contacting a MariaDB server. A static check accounts for every raw SQL/KV
 sink, every command disposition and every table declared in the schema file.
+
+## Commit 8 internal allocation preparation
+
+[ALLOCATION.md](ALLOCATION.md) adds typed counter staging and internal command 55.
+Normal control requests still reject logical allocation; no namespace endpoint is
+enabled. The separately linked test bridge calls the identical real production FSM.
+All 36 opcodes have explicit dispositions. Current cluster peer compatibility is
+HGRP v4; earlier references to v2/v3 describe previous stage transitions.

@@ -223,3 +223,16 @@ Three voters plus one learner still need two voters for commitment. The fault ex
 interposes libuv segment unlink to kill during actual native compaction; no consensus
 algorithm or disk persistence is mocked. Old peer prefaces v1/v2 are explicitly rejected.
 See [CHECKPOINTS.md](../CHECKPOINTS.md) for format/ownership and supported recovery.
+
+## Persistent logical allocation (Stage 0 Commit 8)
+
+Run `make -C hive/guard test-allocation` or
+`SANITIZE=1 bash hive/guard/tests/run_allocation_tests.sh`. Real RocksDB unit tests
+cover typed BE u64 representation/scopes, reserved IDs, atomic representative pairs,
+failed preconditions/abort, overflow, counter rollback refusal, strict scope validation,
+reopen, legacy preservation and identical record bytes across three mode fixtures.
+Eleven independent-process integration cases exercise real production Raft/FSM
+allocation, concurrency, failover/retry, quorum loss, uncertain writes, process kills,
+voter/learner checkpoint catch-up and physical counter isolation. The separately linked
+RPC bridge changes only test exposure; no production FSM or consensus is mocked.
+Normal guard allocation RPC names explicitly reject. See [ALLOCATION.md](../ALLOCATION.md).

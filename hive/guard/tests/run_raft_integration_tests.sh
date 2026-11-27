@@ -22,8 +22,14 @@ libs=(-L/usr/local/lib -lbrpc -lraft -luv -lgflags -lssl -lcrypto -lm -lpthread 
 read -r -a mysql_libs <<< "$(mysql_config --libs)"
 gcc -std=gnu11 -g -Wall -Wextra -Werror "${san[@]}" "${mysql_flags[@]}" \
     -c "$guard_dir/tests/raft_integration_faults.c" -o "$build/faults.o"
-g++ "${san[@]}" "${objects[@]}" "${libs[@]}" "${mysql_libs[@]}" -o "$build/guard"
-g++ "${san[@]}" "${objects[@]}" "$build/faults.o" \
+bridge=()
+if [[ ${HG_ALLOCATION_TESTS:-0} == 1 ]]; then
+    gcc -std=gnu11 -g -Wall -Wextra -Werror "${san[@]}" "${mysql_flags[@]}" \
+        -c "$guard_dir/tests/allocation_integration_bridge.c" -o "$build/allocation_bridge.o"
+    bridge=("$build/allocation_bridge.o" -Wl,--wrap=hg_guard_control_request)
+fi
+g++ "${san[@]}" "${objects[@]}" "${bridge[@]}" "${libs[@]}" "${mysql_libs[@]}" -o "$build/guard"
+g++ "${san[@]}" "${objects[@]}" "${bridge[@]}" "$build/faults.o" \
     -Wl,--wrap=hg_consensus_event -Wl,--wrap=rocksdb_write -Wl,--export-dynamic-symbol=uv_fs_unlink -Wl,--export-dynamic-symbol=uv_fs_write \
     "${libs[@]}" "${mysql_libs[@]}" -o "$build/fault_guard"
 if [[ ${HG_MUTATION_FENCES:-0} == 1 ]]; then

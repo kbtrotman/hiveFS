@@ -25,7 +25,7 @@ static void bad(const void *bytes, size_t length, int expected)
 
 static void roundtrips(bool vectors)
 {
-    assert(sizeof(sample_opcodes) == 35);
+    assert(sizeof(sample_opcodes) == 36);
     assert(HG_OP_DELETE_INODE == 9 && HG_OP_ATOMIC_RENAME == 52);
     for (size_t i = 0; i < sizeof(sample_opcodes); ++i) {
         uint8_t op = sample_opcodes[i];
@@ -51,7 +51,7 @@ static void roundtrips(bool vectors)
         }
         free(bytes); free(again);
     }
-    if (!vectors) puts("PASS all 35 opcodes: field-preserving round trips, deterministic bytes, every truncated prefix");
+    if (!vectors) puts("PASS all 36 opcodes: field-preserving round trips, deterministic bytes, every truncated prefix");
 }
 
 static void golden_and_boundaries(void)
@@ -213,7 +213,7 @@ static void fuzz(void)
         }
         free(bytes);
     }
-    puts("PASS 5,000 arbitrary frames and 6,600 valid-frame mutations; failures publish no output or callbacks");
+    puts("PASS 5,000 arbitrary frames and 7,200 valid-frame mutations; failures publish no output or callbacks");
 }
 
 static void metadata_batch_validation(void)
@@ -236,10 +236,24 @@ static void metadata_batch_validation(void)
     puts("PASS bounded canonical settings batches: counts, request IDs, actions/conditions and duplicate keys");
 }
 
+static void allocation_validation(void)
+{
+    struct RaftCmd cmd;uint8_t *bytes;size_t n;
+    sample_command(&cmd,HG_OP_RESERVE_IDS_INTERNAL);cmd.u.allocation.kind=1;cmd.u.allocation.origin_volume_id=0;cmd.u.allocation.count=1;
+    assert(!hg_raft_command_encode(&cmd,&bytes,&n));free(bytes);
+    cmd.u.allocation.origin_volume_id=1;assert(hg_raft_command_encode(&cmd,&bytes,&n)<0);
+    sample_command(&cmd,HG_OP_RESERVE_IDS_INTERNAL);cmd.u.allocation.origin_volume_id=0;assert(hg_raft_command_encode(&cmd,&bytes,&n)<0);
+    sample_command(&cmd,HG_OP_RESERVE_IDS_INTERNAL);cmd.u.allocation.count=0;assert(hg_raft_command_encode(&cmd,&bytes,&n)<0);
+    sample_command(&cmd,HG_OP_RESERVE_IDS_INTERNAL);cmd.u.allocation.kind=3;assert(hg_raft_command_encode(&cmd,&bytes,&n)<0);
+    sample_command(&cmd,HG_OP_RESERVE_IDS_INTERNAL);cmd.u.allocation.cluster_id=0;assert(hg_raft_command_encode(&cmd,&bytes,&n)<0);
+    sample_command(&cmd,HG_OP_RESERVE_IDS_INTERNAL);cmd.u.allocation.request_length=129;assert(hg_raft_command_encode(&cmd,&bytes,&n)<0);
+    puts("PASS explicit allocation widths/scopes, reserved volume, kind, count and request validation");
+}
+
 int main(int argc, char **argv)
 {
     bool vectors = argc == 2 && !strcmp(argv[1], "--vectors");
     roundtrips(vectors);
-    if (!vectors) { metadata_batch_validation(); golden_and_boundaries(); malformed(); fuzz(); }
+    if (!vectors) { allocation_validation(); metadata_batch_validation(); golden_and_boundaries(); malformed(); fuzz(); }
     return 0;
 }

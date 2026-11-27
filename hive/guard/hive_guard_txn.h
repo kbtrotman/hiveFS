@@ -93,3 +93,6 @@ int hg_meta_store_read(const void *key, size_t key_length, uint8_t **out, size_t
 /* Diagnostic digest of all authoritative records and controls, excluding ed/ea
  * physical data. Position and ordered record bytes share the metadata lock. */
 int hg_meta_store_digest(uint8_t digest[32], struct hg_meta_position *position);
+
+/* Read-only startup check of typed allocation scopes against this cluster. */
+int hg_meta_store_validate_counters(uint64_t cluster);

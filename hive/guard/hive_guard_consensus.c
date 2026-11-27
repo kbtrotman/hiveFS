@@ -425,6 +425,7 @@ int hg_consensus_start(const struct hg_runtime_config *cfg,const struct hg_clust
     if(rc)return rc;
     rc=cfg->initialize?hg_kv_init(cfg->kv_dir):hg_kv_open_existing(cfg->kv_dir);
     if(!rc)rc=cfg->initialize?hg_meta_store_initialize():hg_meta_store_open();
+    if(!rc)rc=hg_meta_store_validate_counters(cfg->cluster_id);
     if(rc)return rc;
     if(cfg->initialize && bootstrap && (rc=hg_cluster_install_genesis(cfg,bootstrap)))return rc;
     if((rc=uv_loop_init(&c.loop)))return rc;

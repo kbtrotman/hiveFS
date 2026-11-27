@@ -242,3 +242,11 @@ change no transaction-control or legacy metadata formats.
 The metadata applied position still denotes an actual metadata command; a later Raft
 checkpoint can include barriers without changing that control record. All request,
 result, counter and receipt history survives compaction and atomic restore.
+
+## Typed logical allocation (Commit 8)
+
+[ALLOCATION.md](ALLOCATION.md) uses HGCT v1 counters with versioned HGAC names for
+cluster-volume and originating-volume inode scopes. Future creation must compose
+reservation and all object/dentry writes inside the same transaction. The internal
+reservation command has no normal daemon RPC; allocation integration tests expose
+it only through a separately linked administrative bridge.

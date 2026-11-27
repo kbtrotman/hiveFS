@@ -132,3 +132,7 @@ test-metadata-routing: $(MAIN)
 .PHONY: test-snapshots
 test-snapshots: $(MAIN)
 	bash tests/run_snapshot_tests.sh
+
+.PHONY: test-allocation
+test-allocation: $(MAIN)
+	bash tests/run_allocation_tests.sh

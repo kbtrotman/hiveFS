@@ -163,7 +163,7 @@ void hg_raft_transport_install(struct raft_uv_transport *transport,uv_loop_t *lo
 {
     t.transport=transport;t.loop=loop;t.self=cfg->node_id;t.count=cfg->raft_count;
     memcpy(t.peers,cfg->raft,cfg->raft_count*sizeof(*t.peers));
-    memcpy(t.preface,"HGRP\0\3\0\0",8);memcpy(t.preface+8,digest,32);
+    memcpy(t.preface,"HGRP\0\4\0\0",8);memcpy(t.preface+8,digest,32);
     t.listen=transport->listen;t.connect=transport->connect;t.close=transport->close;
     transport->listen=listen_peers;transport->connect=connect_peer;transport->close=close_peers;
 }

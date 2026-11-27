@@ -122,3 +122,11 @@ explicit dispositions. SQL connection/execution and legacy side-effect entry poi
 are fenced in the managed guard; the MCL dispatch stub now explicitly returns
 EOPNOTSUPP rather than its pre-audit zero. The original table records the paths as
 found before these changes, not a claim that the old scaffold is now functional.
+
+## Commit 8 preparation delta
+
+[ALLOCATION.md](ALLOCATION.md) inventories existing allocators and adds typed HGAC
+counter names in existing control records, with internal reservation opcode 55.
+It enables no namespace/object creation or public allocation endpoint. The old
+next_id_counter and all physical/VFS allocation remain unchanged. Every one of
+the current 36 codec opcodes remains explicitly classified.

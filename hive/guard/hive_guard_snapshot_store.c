@@ -22,7 +22,11 @@ int hg_snapshot_record_class(const void *key,size_t n,const void *value,size_t l
     if(n>=2 && !memcmp(k,"ed",2))return n==10 && length && length<=4u*1024u*1024u?0:-EBADMSG;
     if(n>=2 && !memcmp(k,"ea",2))return n==6 && length==4?0:-EBADMSG;
     if(length>HG_META_MAX_VALUE)return -E2BIG;
-    if(n>=5 && !memcmp(k,HG_META_CONTROL_PREFIX,5))return n>=7 && k[5]==1 && k[6]>=1 && k[6]<=5?1:-EPROTONOSUPPORT;
+    if(n>=5 && !memcmp(k,HG_META_CONTROL_PREFIX,5)) {
+        if(n<7 || k[5]!=1 || k[6]<1 || k[6]>5)return -EPROTONOSUPPORT;
+        if(k[6]==4){int rc=hg_meta_counter_record_validate(key,n,value,length,cluster);if(rc)return rc;}
+        return 1;
+    }
     if(n>=2 && !memcmp(k,"gs",2)) {
         if(n<15 || memcmp(k,"gs\0\1",4) || get(k+4,8)!=cluster || get(k+12,2)!=n-14 || n-14>=64 ||
            length<8 || memcmp(v,"HGSV\0\1",6) || get(v+6,2)!=length-8 || length-8>=256 ||
@@ -117,9 +121,13 @@ int hg_snapshot_store_matches(const struct hg_snapshot_view *v,bool prefix_only)
     for(size_t i=0;!rc && i<v->count;++i) {
         const struct hg_snapshot_record *r=&v->records[i];
         if(prefix_only && !(r->key_length>=7 && !memcmp(r->key,HG_META_CONTROL_PREFIX,5) &&
-            (r->key[6]==1 || r->key[6]==3 || r->key[6]==5)))continue;
+            (r->key[6]==1 || r->key[6]==3 || r->key[6]==4 || r->key[6]==5)))continue;
         size_t n=0;char *error=NULL;char *value=rocksdb_get(db,ro,(const char *)r->key,r->key_length,&n,&error);
-        if(error || !value || n!=r->length || memcmp(value,r->value,n))rc=-EUCLEAN;
+        bool counter=prefix_only && r->key_length>=7 && !memcmp(r->key,HG_META_CONTROL_PREFIX,5) && r->key[6]==4;
+        if(counter) {
+            if(error || !value || n!=32 || r->length!=32 || memcmp(value+8,r->value+8,16) ||
+               get((const uint8_t *)value+24,8)<get(r->value+24,8))rc=-EUCLEAN;
+        } else if(error || !value || n!=r->length || memcmp(value,r->value,n))rc=-EUCLEAN;
         rocksdb_free(value);rocksdb_free(error);
     }
     if(!rc) {
@@ -166,6 +174,11 @@ int hg_snapshot_install(const struct hg_snapshot_view *v)
             if(n>=7 && !memcmp(key,HG_META_CONTROL_PREFIX,5) && (key[6]==1 || key[6]==3 || key[6]==5)) {
                 const struct hg_snapshot_record *r=find_record(v,key,n);
                 if(!r || r->length!=m || memcmp(r->value,value,m)){rc=-EUCLEAN;break;}
+            }
+            if(n>=7 && !memcmp(key,"\0HGTX\1\4",7)) {
+                const struct hg_snapshot_record *r=find_record(v,key,n);
+                if(!r || r->length!=32 || m!=32 || memcmp(r->value+8,value+8,16) ||
+                   get(r->value+24,8)<get((const uint8_t *)value+24,8)){rc=-EUCLEAN;break;}
             }
             if(n==7 && !memcmp(key,"\0HGTX\1\2",7) && (m!=56 || get((const uint8_t *)value+16,8)>v->metadata.index)) {rc=-ESTALE;break;}
             rocksdb_writebatch_delete(batch,key,n);

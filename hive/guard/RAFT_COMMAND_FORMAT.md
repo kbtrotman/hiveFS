@@ -188,3 +188,11 @@ changing any earlier opcode or the HGRC v1 envelope. The exact payload, atomical
 persisted outcome and peer capability upgrade are in [METADATA_ROUTING.md](METADATA_ROUTING.md).
 The registry now contains 35 commands; only 53 and 54 have enabled authoritative
 handlers. Other codecs remain useful for explicit compatibility/error detection.
+
+## Commit 8 internal reservation command
+
+Opcode 55 RESERVE_IDS_INTERNAL adds explicit request length/bytes, cluster u64, kind
+u8, origin volume u64 and count u64 to HGRC v1. All integers are big-endian; no
+existing opcode changes. See [ALLOCATION.md](ALLOCATION.md) for bounds, internal-only
+exposure, result encoding and the HGRP v4 peer upgrade requirement. There are now
+36 defined opcodes; codec support does not enable a public namespace operation.
