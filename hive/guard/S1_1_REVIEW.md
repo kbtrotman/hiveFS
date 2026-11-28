@@ -1,8 +1,8 @@
 # S1-1 architectural review: identity, ownership and migration
 
-Status: **documentation completed for review; proposed semantics are not approved**.
-Only S1-1 is authorized. Stop here; S1-2 codecs/record types and all namespace operations
-require separate explicit authorization. Production remains disabled.
+Status: **S1-1 commit 28b34664 accepted; S1-2A amendments and portable codecs authorized**.
+The dispositions below record the owner's approval/deferred boundaries. S1-2B and
+namespace operations require separate authorization. Production remains disabled.
 
 ## Baseline and Git policy
 
@@ -73,38 +73,39 @@ is unchanged; Stage 1 completion is not production acceptance.
   DDL contains syntax fragments, lacks parent/name uniqueness and has an inode join
   missing volume in the GUI view. Do not treat it as a certified deployed schema.
 
-## Consolidated approval decisions
+## Architectural decision dispositions after S1-2A authorization
 
-Established requirements (composite u64 identity, independent 256-bit CAS, no separate
-inode/directory UUID, storage-node authority and Stage 0 reuse) are not reopened.
-Everything in the recommendation column below is **pending architectural approval**.
-Rejecting/deferring a recommendation keeps its dependent operation disabled.
+The following supersedes the S1-1 pending recommendation table. Logical volumes are
+independent of placement, disks, nodes, KV instances, pools and capacity reservations.
+The composite-keyed INODE family is the direct global object lookup namespace, with
+no redundant registry, root/path traversal or current-volume membership prerequisite.
+Addressability grants no unrestricted access. Origin is immutable allocation/identity
+domain, separate from administrative ownership, billing, view context and placement.
+See approved amendments in FILESYSTEM_NAMESPACE_CONTRACTS.md and FILESYSTEM_RECORD_MODEL.md.
 
-| Decision | Alternatives / consequences | Recommendation for review | Required before |
-| --- | --- | --- | --- |
-| D01: global/root ownership | Designated governance volume/root vs synthetic presentation root; root reservation is not creation | One namespace anchor -> allocated positive governance root (V,11), explicit bootstrap; ordinary backing trees joined through explicit bindings, self-parent volume roots; approve this versus one ordinary tree spanning roots; no root fabrication | Volume/root codecs and bootstrap |
-| D02: volume allocation domain | Governed same-group volumes vs ungoverned federation; equal numbers across clusters can collide | Start within one existing authority; reject unresolved imports/cross-group mutations; owner supplies global ownership contract later | ID ownership/schema scope; imports remain deferred |
-| D03: canonical directories/names/enumeration | Directory alias DAG vs one canonical parent plus views; raw bytes vs normalization; generation restart vs pinned historical cursors | One canonical parent, no ordinary directory hard links; 255-byte case-sensitive names, computed dot entries, bounded generation-bound enumeration; approve depth/cursor limits | Parent/name codecs and lookup/mutation |
-| D04: cross-volume aliases/moves | Same-volume initial boundary vs same-group foreign origins; crossing Linux mounts has separate constraints | Encode full parent/child composites now, initially restrict mutations to reviewed same-volume scope; later preserve origin for approved same-group moves/links | Identity fields now; expanded operations later |
-| D05: copying/ownership/retirement | Copy new objects vs rekeying a move; charge by origin vs access path; busy retirement vs transfer/orphan rules | Copies allocate new identities; moves never rekey; refuse origin-volume final deletion while reachable refs survive. Choose copied hard-link-group behavior explicitly | Copy/cross-volume and volume deletion; defer activation |
-| D06: junction/share/export projection | Special view edge vs proxy inode vs separate mounts; Linux directory alias and confinement effects differ | Review a special attachment/view relationship with target hold, no ordinary directory link count; keep exposure disabled until VFS projection/rights/.. are decided | Junction/export records and external traversal |
-| D07: counts and quotas | Reuse inconsistent legacy counters vs explicit invariants; origin vs per-alias billing | u64 checked internal counts with client representability limits; file nlink from ordinary aliases, distinct directory/view holds; origin logical charge once and destination name overhead proposed | Count/accounting fields and create/link/unlink |
-| D08: attributes and object types | Legacy narrow owners/times vs explicit widened fields; implicit empty digest vs tagged absence | u32 owner/mode, u64 generations/size/counts, i64 seconds+u32 ns; explicit empty-content state; approve bounded symlink/special fields and timestamp policy | Record codecs, type creation |
-| D09: versions/manifests/snapshots | One inline or separate authoritative head; immutable view same identity vs independent clone identity | Separate metadata/content generations; one head only; read-only snapshots retain OIDs+versions, independent clones allocate new OIDs. Content publication remains deferred | Version/head schema and any content writes/snapshots |
-| D10: zero-link/open lifetime | Disable unlink vs backend-test unlink with indefinite retention; final deletion requires pins | Permit only explicitly approved retained logical removal tests or keep disabled; no reclaim. Deliver authenticated/fenced open pins before mounted lifetime guarantees | Unlink/rmdir activation and later deletion |
-| D11: trust, permissions and leases | Local trusted-admin fixtures vs authenticated external service; policy/SQL ownership unresolved | Test-only admin boundary first, no client uid trust; approve durable principal/view/quota checks, stale-writer fencing and open lifetimes before external use | Namespace request activation; external service separately |
-| D12: legacy data obligations | Fresh isolated namespace, read-only preservation/selective import, full migration | Owner classifies actual datasets and conflict sources first; preserve unknowns. Prefer fresh isolated tests only if explicitly approved; no automatic migration | New namespace allocation domain/adoption strategy; tooling separately |
-| D13: key/schema/recovery contract | Name length-first ordering vs raw-name ordering; adding writes before graph-aware checkpoints is unsafe | Specify binary key order and bounds explicitly; codec+snapshot+startup/replay validation before writers; preserve old formats/caps; no new version/opcode numbers in S1-1 | S1-2 codecs/recovery, before all writes |
-| D14: CAS compatibility | Treat all 32-byte buffers as SHA-256 vs validate actual algorithm/width; SQL repair can change identities | Persistent CAS requires approved 256-bit algorithm contract; preserve and refuse mismatched legacy cases; separate SQL/SipHash/collision migration | Content/reference activation, not implemented in S1-1 |
-| D15: client/local identity | Truncation vs finite collision-free local mapping; single unified vs multiple mount views | Versioned IPC and bounded stable local-u64 mapping; handle/capacity exhaustion explicit; review pending cache work independently | Hi-Command/VFS integration, deferred |
-| D16: sequence and activation boundary | All legacy endpoints functional now vs typed namespace milestones with explicit fences | Approve split roadmap, S1-2A only next; no production activation, whole legacy rewrite or automatic migration | Any subsequent implementation authorization |
+| Decision | Disposition | Approved requirement / retained boundary |
+| --- | --- | --- |
+| D01 | Approved | Governed namespace anchor; self-parent volume roots (V,11), ordinary globally addressable directories. Anchor selects presented entry point and is not global object lookup. |
+| D02 | Approved with boundary | One governed authority per existing Raft group. Independent-cluster federation and unresolved imports unsupported. |
+| D03 | Approved | One canonical parent for ordinary non-root directories; raw case-sensitive names <=255 bytes; computed dot entries; bounded generation-based enumeration. Enumeration implementation remains later. |
+| D04 | Approved schema; operations limited | Parent/child composites independently carry both origins. Initial mutations restricted to approved same-volume scope; codecs activate no mutations. |
+| D05 | Approved principle; operations deferred | Origin immutable; copies receive new identities, moves preserve them. Final copy/ownership-transfer/retirement operations deferred; origin is not fixed administrative or billing owner. |
+| D06 | Approved principle; schema deferred | Junction/view relationships target any eligible existing directory composite, including other volume roots; no inherent target replacement, reparenting, storage relocation or ordinary directory hard-link increment. Schema/implementation await volume-management review. |
+| D07 | Approved foundation; policies deferred | Checked u64 internal counts and ordinary alias accounting, with directory counts separated from future view/retention holds. Final quota/billing/capacity policy not assigned. |
+| D08 | Approved foundation | Widened attributes, explicit object types, validated timestamps, explicit empty content. Omit unsupported special-object data rather than guess fields. |
+| D09 | Separation approved; schemas deferred | Metadata generation, content version and CAS identity remain distinct. Manifest/version-head/snapshot/clone formats omitted from foundation codecs. |
+| D10 | Principle approved; reclamation disabled | Absence of names is not proof of safe reclamation. Final deletion and GC remain disabled. |
+| D11 | Approved restricted trust boundary | Trusted administrative backend-test boundary only. No external authorization or lease shortcuts; codecs expose no API service. |
+| D12 | Approved development dataset path | Fresh isolated development datasets; preserve all legacy datasets. No migration/adoption/reset/destruction. Tooling remains separately authorized. |
+| D13 | Approved codec/recovery contract | Explicit portable schemas and deterministic key order. Complete recovery/graph/capability validation before any authoritative writer; S1-2B remains separately authorized. |
+| D14 | Preserved | Independent 256-bit CAS. No repair/reinterpretation of SQL hashes, SipHash or existing content/placement IDs. |
+| D15 | Future direction approved; implementation deferred | Collision-free finite local u64 client mapping and versioned IPC; no Hi-Command/kernel/cache changes now. |
+| D16 | S1-2A only approved | Amendments + portable identity/volume/inode/dentry/reverse-alias/anchor codecs. No writer, opcode, RPC, checkpoint adoption or S1-2B work. |
 
-Decisions can be approved as an explicit bounded subset. To start S1-2A, settle the
-record/identity/root/parent/name/count/attribute/key-order choices it encodes
-(D01–D04, D07/D08/D13), the initial authority/dataset/trust boundary (D02/D11/D12), and
-D16 scope. A future-only field may remain absent/tagged unsupported, not guessed or
-silently assigned a permanent format. D05/D06/D09/D10/D14/D15 dependent features can
-remain deferred with explicit fences. No response or elapsed time constitutes approval.
+Deferred fields are omitted from the foundational codecs, or represented only by an
+explicit reviewed absence state. Wider S1-1 conceptual tables are not permission to
+encode a junction, manifest, storage policy, retirement or authorization schema.
+The actual bounded format is [FILESYSTEM_CODEC_FORMAT.md](FILESYSTEM_CODEC_FORMAT.md).
 
 ## Migration feasibility and remaining owner questions
 
@@ -138,7 +139,7 @@ code remains in its subsystem; no cosmetic relocation or duplicate implementatio
 | Migration/SQL compatibility | Separately authorized offline detection/import/progress tools; independent SQL/control-plane ownership remains until explicitly transferred |
 | Physical bytes/placement | Existing local fragment allocator, transport and EC modules; later durable publication evidence without replicating bytes or changing algorithms here |
 
-## Verification and stopping boundary
+## S1-1 verification record and current stopping boundary
 
 Verification performed for this documentation task: branch/base/clean-start/upstream
 and milestone-reference inspection; committed-source cross-reference/caller/key/field
@@ -150,11 +151,13 @@ working-tree hash/status and protected-reference comparisons before/after commit
 The probe is not a kernel build or a portable ABI guarantee. Actual executed checks
 and final commit are reported in the completion message and local audit evidence.
 
-The already accepted full normal/ASan Stage 0 suites are not rerun for documentation-
-only changes; no new runtime tests were added and no new filesystem behavior is
-claimed tested. No live SQL, metadata DB, cache image, physical data or production
-service was opened/migrated. S1-1 changes documentation only, not source code,
+During S1-1 the accepted full normal/ASan Stage 0 suites were not rerun for its
+documentation-only changes; no new runtime behavior was claimed tested. S1-2A's
+focused codecs and full Stage 0 regression results are separately recorded in
+S1_2A_RESULTS.md. During S1-1 no live SQL, metadata DB, cache image, physical data
+or production service was opened/migrated. S1-1 changed documentation only, not source code,
 persistent formats, existing IDs, client protocols, VFS, CAS, EC or placement.
 
-Next proposed step: explicit approval of a bounded S1-2A record-codec task and its
-applicable decisions. **Do not implement it in this task.**
+S1-2A now implements only the approved foundational codecs and amendments, with its
+executed verification documented in FILESYSTEM_CODEC_FORMAT.md. **Stop after S1-2A;
+S1-2B checkpoint/recovery/graph validation is not authorized.**

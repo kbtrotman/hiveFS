@@ -1,3 +1,15 @@
+## Portable filesystem identity/record codecs (S1-2A)
+
+Run `make -C hive/guard test-fs-codec` and
+`SANITIZE=1 make -C hive/guard test-fs-codec`. The suite checks seven independent
+golden key/value vectors, identity/attribute/name bounds, signed timestamp encoding,
+raw-byte ordering and prefix isolation, alias/origin independence, malformed inputs
+and unchanged decode outputs. Native and packed/short-enum layouts run identical
+775-prefix/5000-arbitrary-frame/7000-mutation cases and compare wire bytes. A linked
+actual snapshot-classifier test proves the new families still reject managed adoption.
+No namespace writer/RPC/graph/recovery integration is implemented. See
+[FILESYSTEM_CODEC_FORMAT.md](../FILESYSTEM_CODEC_FORMAT.md) for exact layouts and scope.
+
 ## Complete Stage 0 acceptance (Commit 9)
 
 Run `make -C hive/guard test-stage0`, then

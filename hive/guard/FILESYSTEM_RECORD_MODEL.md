@@ -1,12 +1,55 @@
 # S1-1: conceptual authoritative record model
 
-**Proposed relationships only; requires decisions D01–D16 in
-[S1_1_REVIEW.md](S1_1_REVIEW.md).** No prefix bytes, schema version numbers, enum
-numbers, opcodes or persisted records are assigned here. Names below are logical
-labels, not strings to write into RocksDB. No new codec or structure is implemented.
+**Conceptual relationships with approved S1-2A amendments; dispositions D01–D16 are in
+[S1_1_REVIEW.md](S1_1_REVIEW.md).** Implemented codec discriminators are documented separately; this wider model assigns
+no future junction/version/manifest formats. Names below are logical
+labels, not strings to write into RocksDB. The new codec implements only the separately
+documented foundational subset; wider future structures remain unimplemented.
 Source evidence is [FILESYSTEM_METADATA_INVENTORY.md](FILESYSTEM_METADATA_INVENTORY.md).
 
-## Shared conventions to review (D03/D08/D13)
+## Approved S1-2A amendments: logical volume and global object domains
+
+These amendments supersede conflicting S1-1 recommendations. A logical volume is a
+filesystem/administrative entity independent of nodes, disks, KV instances, pools,
+placement or physical-capacity reservations. Its existence/root/namespace/inode
+identity never requires physical assignment. Future storage policy may constrain
+placement without changing identities; no policy engine is implemented here.
+
+Distinguish global **object lookup**, the presented logical global filesystem tree,
+individual volume namespaces, origin identity, administrative ownership, access/view
+context and physical placement. Within the governed group, an INODE key containing
+only the complete `(origin_volume_id:u64,inode_id:u64)` directly resolves an object.
+It needs no root/path/filename/current-volume membership or placement knowledge.
+The composite-keyed family is the global lookup namespace; no redundant registry is
+needed. Addressability grants no permission: future external lookup must apply object,
+principal, export and view authorization independently of locating that key.
+
+Origin is the immutable allocation/identity domain, not necessarily current billing,
+user/group owner, access/parent volume or storage policy. The parent directory owns
+its name entry; the referenced object retains its origin. Final transfer, charging,
+retirement and retention policies remain deferred. Never finally destroy an origin
+volume while globally reachable or retained objects depend on that domain.
+
+The governed namespace anchor and self-parent backing volume roots are approved.
+Each `(V,11)` root is an ordinary globally addressable directory object. The anchor
+selects a presented namespace entry point; it is not required for global object lookup.
+Ordinary non-root directories have one canonical parent. Future junctions may target
+any eligible globally addressable directory, including another volume's root, through
+an explicit view relationship. Attaching/moving/removing a junction does not inherently
+replace the target, change origin/canonical parent, copy content, move physical data
+or increment ordinary directory hard-link counts. Canonical ancestry and view-specific
+traversal/confinement stay separate. Junction schema/operations and advanced volume
+management are deferred beyond this Stage 1 foundation; their requirements remain in
+the roadmap/backlog. One authority per existing Raft group is approved; unresolved
+imports and independent-cluster federation remain unsupported.
+
+S1-2A authorizes portable foundational codecs only. No writer, RPC, mutation opcode,
+managed checkpoint adoption, migration, storage policy or namespace traversal is
+activated. See [FILESYSTEM_CODEC_FORMAT.md](FILESYSTEM_CODEC_FORMAT.md) for the actual
+bounded subset; wider future record tables below do not reserve implemented fields.
+
+
+## Shared conventions: approved foundation and deferred extensions
 
 `OID=(origin_volume_id:u64,inode_id:u64)` is two explicitly encoded unsigned integers.
 Origin is positive and stable; ordinary inode IDs >=12, root 11. Root reservation
@@ -18,7 +61,7 @@ context, not a second inode/directory identity.
 Recommend BE fixed-width integers for new records, consistent with Stage 0 controls,
 with explicit bounded lengths and byte arrays. This does not change legacy LE/native
 formats. A record has an explicit schema discriminator, length and validated reserved
-fields; their actual encodings/version values belong to S1-2 approval. Reject unknown
+fields; the implemented subset is fixed in FILESYSTEM_CODEC_FORMAT.md; future families need separate approval. Reject unknown
 versions/kinds/extra bytes/truncation, invalid identities, unsupported required features
 and inconsistent duplicated key/value identities before staging any mutation.
 
@@ -27,23 +70,28 @@ flags u64; metadata generation, content version, byte size, counts and policy re
 u64; timestamp seconds i64 plus nanoseconds u32 with range validation; content/manifest
 algorithm identifier u16 plus fixed 32-byte identifier. This is a reviewable proposal,
 not an assignment of hash algorithm numbers or a change to existing CAS hashing.
+The implemented v1 codec subset omits deferred flags/policy/version/manifest/lifecycle
+fields; it does not reserve permanent values for those proposals.
 Represent optional references with an explicit presence/state tag; do not use an
 all-zero digest as an undocumented empty-file manifest. Empty-object semantics must
 be approved before creation.
 
-Names are bounded byte strings, proposed decoded length u16 and limit 255, with
-validation from namespace contracts. **Physical key layout and ordering remain to be
-specified**: putting a length before a name sorts by length before bytes. S1-2 must
-prove that its binary tuple encoding and prefix scans implement the approved
-pagination order, or obtain approval for a different order. Do not silently promise
-raw-byte lexicographic pagination over a length-first key. No hash-only name index.
+S1-2A names are approved raw case-sensitive byte strings with length 1..255,
+excluding NUL, slash and computed dot names. Ordered keys place a terminating zero
+after raw name bytes, with no length-first sort; values carry an explicit u16 length.
+Exact key/header ordering and bounds are implemented and tested in
+[FILESYSTEM_CODEC_FORMAT.md](FILESYSTEM_CODEC_FORMAT.md). The wider future families
+below still have no assigned byte layout or codec. Foundational v1 stores only logical
+volume/root/generation descriptors, empty regular/directory inode attributes, ordinary
+name/alias relationships and namespace anchors. No physical-policy assignments,
+version/manifest/junction/export/lifecycle schemas are reserved in that format.
 
 ## Proposed records and owners
 
 | Logical record / conceptual key | Proposed value and relationship | Owner / invariant |
 | --- | --- | --- |
 | VOLUME(origin_volume_id) | Echo u64 ID; root OID; lifecycle; metadata generation; allocation/authorization/accounting policy references | Volume owner in same replicated authority. Root must be (V,11); counter reservation is not volume existence |
-| INODE(OID) | Echo OID, object type, attributes above, metadata generation, content-head state/reference, ordinary link count, lifecycle; canonical parent OID only for directories; type-specific bounded symlink target or device fields when supported | Origin owns the record; no canonical filename or sole parent for ordinary files |
+| INODE(OID) | Echo OID, object type, attributes above, metadata generation, content-head state/reference, ordinary link count, lifecycle; canonical parent OID only for directories; type-specific bounded symlink target or device fields when supported | Origin identifies the record domain, independently of administrative ownership; no canonical filename or sole parent for ordinary files |
 | DENTRY(parent OID, full name bytes) | Child OID, entry kind/type hint, generation or revision fields required by operation contract | Parent owns namespace entry; child origin may differ after approved cross-volume support; child type verified against inode |
 | ALIAS(child OID, parent OID, full name) | Relationship type/revision sufficient to verify primary dentry | Proposed reverse index for all ordinary aliases; same transaction as DENTRY; not an independent dentry/inode identity |
 | NAMESPACE_ROOT(NS) | Governance volume/root OID plus policy/configuration generation | Single explicitly initialized anchor; no implicit first-inode scan or root recreation |

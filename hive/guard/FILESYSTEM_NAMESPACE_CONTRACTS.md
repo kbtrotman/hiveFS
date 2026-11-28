@@ -1,10 +1,52 @@
 # S1-1: proposed namespace and ownership contracts
 
-**Proposal for architectural approval. No behavior below is implemented by S1-1.**
+**S1-1 proposals, amended by the approved S1-2A requirements below.**
 Established requirements are marked E; recommendations R require approval under the
 D-numbers in [S1_1_REVIEW.md](S1_1_REVIEW.md). Source facts are F01–F14 in
 [FILESYSTEM_METADATA_INVENTORY.md](FILESYSTEM_METADATA_INVENTORY.md). The record
 relationships are in [FILESYSTEM_RECORD_MODEL.md](FILESYSTEM_RECORD_MODEL.md).
+
+## Approved S1-2A amendments: logical volume and global object domains
+
+These amendments supersede conflicting S1-1 recommendations. A logical volume is a
+filesystem/administrative entity independent of nodes, disks, KV instances, pools,
+placement or physical-capacity reservations. Its existence/root/namespace/inode
+identity never requires physical assignment. Future storage policy may constrain
+placement without changing identities; no policy engine is implemented here.
+
+Distinguish global **object lookup**, the presented logical global filesystem tree,
+individual volume namespaces, origin identity, administrative ownership, access/view
+context and physical placement. Within the governed group, an INODE key containing
+only the complete `(origin_volume_id:u64,inode_id:u64)` directly resolves an object.
+It needs no root/path/filename/current-volume membership or placement knowledge.
+The composite-keyed family is the global lookup namespace; no redundant registry is
+needed. Addressability grants no permission: future external lookup must apply object,
+principal, export and view authorization independently of locating that key.
+
+Origin is the immutable allocation/identity domain, not necessarily current billing,
+user/group owner, access/parent volume or storage policy. The parent directory owns
+its name entry; the referenced object retains its origin. Final transfer, charging,
+retirement and retention policies remain deferred. Never finally destroy an origin
+volume while globally reachable or retained objects depend on that domain.
+
+The governed namespace anchor and self-parent backing volume roots are approved.
+Each `(V,11)` root is an ordinary globally addressable directory object. The anchor
+selects a presented namespace entry point; it is not required for global object lookup.
+Ordinary non-root directories have one canonical parent. Future junctions may target
+any eligible globally addressable directory, including another volume's root, through
+an explicit view relationship. Attaching/moving/removing a junction does not inherently
+replace the target, change origin/canonical parent, copy content, move physical data
+or increment ordinary directory hard-link counts. Canonical ancestry and view-specific
+traversal/confinement stay separate. Junction schema/operations and advanced volume
+management are deferred beyond this Stage 1 foundation; their requirements remain in
+the roadmap/backlog. One authority per existing Raft group is approved; unresolved
+imports and independent-cluster federation remain unsupported.
+
+S1-2A authorizes portable foundational codecs only. No writer, RPC, mutation opcode,
+managed checkpoint adoption, migration, storage policy or namespace traversal is
+activated. See [FILESYSTEM_CODEC_FORMAT.md](FILESYSTEM_CODEC_FORMAT.md) for the actual
+bounded subset; wider future record tables below do not reserve implemented fields.
+
 
 ## Identity and allocation domain (E; D01/D02)
 
@@ -61,8 +103,8 @@ intent without treating the GUI's SQL tree as authoritative implementation.
 
 An alternative is one ordinary parent tree spanning all volumes, making a volume root
 an ordinary child with an external canonical parent. That changes root protection,
-parent counting and '..' semantics. D01 must approve the backing-root model together
-with D06 view/mount semantics; these alternatives must not be mixed implicitly.
+parent counting and '..' semantics. D01 now approves self-parent backing volume roots. D06 defers detailed view/mount
+schema and operations; do not mix in the alternative ordinary-root parent model.
 
 Each volume has one permanent root `(V,11)`; ordinary objects use allocations >=12.
 Root creation is an explicit idempotent transaction, not an exception to uniqueness
@@ -72,7 +114,7 @@ volume's root; allocate that volume normally, with no magic assumption that V=1.
 Bootstrap must atomically establish its volume, root and anchor. Alternative: a
 synthetic global VFS root above volume roots. That simplifies some projections but
 adds virtual-root behavior; it must not silently become another persistent inode-ID
-layer. **D01 chooses the root model and bootstrap ownership before S1-3.**
+layer. **D01 now approves the governed anchor and self-parent volume roots; actual bootstrap remains S1-3.**
 
 Recommend root canonical-parent=self, ordinary directories exactly one canonical
 parent, and no ordinary parent entry for the namespace root. Do not store real '.'
@@ -124,7 +166,7 @@ exists; an ordinary mode field is insufficient.
 | Alternative | Consequences | Recommendation |
 | --- | --- | --- |
 | Initially require source/target namespace mutations within the approved same-volume scope | Easier authorization/accounting and VFS integration; no cross-volume identity rewrite | Conservative initial operation boundary; cross-volume schema remains representable |
-| Permit cross-volume names within the same authoritative group | Preserve child origin; parent can have a different origin; quotas, lifetime and retirement need foreign-reference accounting | Target capability after D04/D05 approval and tests; not an implicit owner transfer |
+| Permit cross-volume names within the same authoritative group | Preserve child origin; parent can have a different origin; quotas, lifetime and retirement need foreign-reference accounting | Deferred to separately authorized volume-management operations/tests; not an implicit owner transfer |
 | Reallocate inode on a move | Breaks hard-link/open identity; actually creates a copy plus removal | Reject as rename semantics; offer explicit copy when supported |
 | Cross-independent-group atomic move | No shared Raft transaction or guaranteed volume uniqueness | Unsupported until separately designed federation/coordination; no new consensus in Stage 1 |
 
@@ -142,8 +184,9 @@ Every cross-volume reference must account for:
   volume and view context do not redirect ownership.
 - Permissions: both parent namespace checks and object-origin policy apply, narrowed
   by export/share restrictions; a new path cannot grant forbidden object access.
-- Quotas: proposed object/logical-byte charge remains with origin/owning principal,
-  once per inode; destination accounts for namespace overhead. This is a proposal,
+- Quotas: historical proposal charged object/logical bytes by origin and names by destination.
+  Final quota/billing policy is now explicitly deferred; origin is not billing identity.
+  This earlier proposal is
   not a migrated SQL quota rule. Retained versions/zero-link objects and physical
   capacity need explicit accounting so unlink cannot evade retained-resource limits.
   Policy revisions and reservations must be atomic.

@@ -140,3 +140,7 @@ test-allocation: $(MAIN)
 .PHONY: test-stage0
 test-stage0:
 	python3 tests/run_stage0_tests.py $(STAGE0_ARGS)
+
+.PHONY: test-fs-codec
+test-fs-codec:
+	bash tests/run_fs_codec_tests.sh

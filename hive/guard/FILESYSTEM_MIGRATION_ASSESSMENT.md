@@ -6,6 +6,13 @@ does not prove which real datasets exist or whether they require preservation.
 Owner decisions D02/D12/D14 in [S1_1_REVIEW.md](S1_1_REVIEW.md) are prerequisites to
 migration tooling, which requires separate authorization.
 
+S1-2A disposition: D12 now approves **fresh isolated development datasets while
+preserving all legacy datasets**. This supersedes the previously undecided development
+choice below; no automatic migration, adoption, reset or destruction is permitted.
+The new codec module creates/opens no datasets; its Stage 0 regressions use only
+fresh isolated test stores. Existing data value/provenance and any future
+selective/full migration remain separate owner decisions and authorization.
+
 ## What the source can and cannot establish
 
 [FILESYSTEM_METADATA_INVENTORY.md](FILESYSTEM_METADATA_INVENTORY.md) describes layouts,
@@ -88,8 +95,8 @@ KV record is not proof of durable receiver acknowledgments or correct 4+2 placem
 Recommendation: decide dataset ownership/value first; do not build a full production
 migration only because experimental scaffolding exists. Prefer fresh isolated test
 namespace development while leaving uncertain legacy data preserved, if explicitly
-approved. That is not authority to discard old stores. No alternative is selected or
-executed by S1-1.
+approved. That is not authority to discard old stores. No alternative was selected/executed by S1-1. S1-2A now approves the isolated
+development choice only; this task still executes no initialization or migration.
 
 ## Required future tooling gates if migration is authorized
 
