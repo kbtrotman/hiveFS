@@ -311,6 +311,22 @@ static int payload(struct cursor *c, struct RaftCmd *cmd)
         if (!c->encode) j->raft_replay = (int32_t)replay;
         return 0;
     }
+    case HG_OP_FS_BOOTSTRAP: case HG_OP_FS_CREATE_VOLUME: {
+        struct RaftFsVolumeTxn *t=&cmd->u.fs_volume;
+        uint64_t schema=c->encode?1:0,reserved=0;
+        TRY(integer(c,&schema,2));TRY(integer(c,&reserved,2));
+        if(schema!=1)return -EPROTONOSUPPORT;
+        if(reserved)return -EBADMSG;
+        U16(t->request_length);
+        if(!t->request_length || t->request_length>sizeof(t->request))return -EINVAL;
+        TRY(blob(c,t->request,t->request_length));U64(t->cluster_id);U32(t->mode);U32(t->uid);U32(t->gid);
+        /* Signed seconds have mathematical two's-complement wire encoding. */
+        uint64_t seconds=c->encode?(uint64_t)t->created.seconds:0;
+        TRY(integer(c,&seconds,8));
+        if(!c->encode)t->created.seconds=seconds<=INT64_MAX?(int64_t)seconds:-1-(int64_t)(UINT64_MAX-seconds);
+        U32(t->created.nanoseconds);
+        return t->cluster_id && !(t->mode & ~07777u) && t->created.nanoseconds<1000000000u?0:-EINVAL;
+    }
     case HG_OP_RESERVE_IDS_INTERNAL: {
         struct RaftAllocationTxn *t=&cmd->u.allocation;
         U16(t->request_length);

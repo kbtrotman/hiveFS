@@ -1,10 +1,10 @@
 # Stage 1 roadmap after S1-1 architectural review
 
-S1-1 `28b34664` and S1-2A `f58e012b` are accepted. **S1-2B checkpoint/graph/recovery
-integration only is authorized.** S1-3A and later steps require explicit approval. No
-authoritative namespace writer, RPC, migration or client change is activated. The accepted
-Stage 0 base is `939e965b`; production remains disabled. Existing source safeguards
-and [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md) remain in force.
+S1-1, S1-2A `f58e012b` and S1-2B `c95fd628` are accepted.
+**S1-3A atomic governance/volume/root creation only is authorized.** S1-5A and
+S1-4A require explicit approval. No ordinary object writer, external filesystem RPC,
+migration or client change is activated. Stage 0 base is `939e965b`; production
+remains disabled. [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md) remains in force.
 
 Review entry point: [S1_1_REVIEW.md](S1_1_REVIEW.md), with consolidated D01–D16
 approval decisions. Findings, proposals and unknown dataset facts are separated in
@@ -99,8 +99,7 @@ commit-count commitment or authorization to implement them together.
 
 S1-2A implements only the approved bounded codec subset described in
 [FILESYSTEM_CODEC_FORMAT.md](FILESYSTEM_CODEC_FORMAT.md). S1-2B now integrates
-checkpoint/recovery/graph validation with an explicit compatibility gate. The next
-review boundary is S1-3A; no namespace commands or writers are enabled by S1-2B.
+checkpoint/recovery/graph validation with an explicit compatibility gate. The S1-2B review boundary preceded the explicit S1-3A authorization below.
 
 ## Source responsibilities and common gates
 
@@ -123,7 +122,12 @@ See [S1_2B_RESULTS.md](S1_2B_RESULTS.md) and
 [FILESYSTEM_GRAPH_VALIDATION.md](FILESYSTEM_GRAPH_VALIDATION.md). The initial managed
 graph accepts same-origin ordinary edges, complete roots/anchor and positive-link
 ordinary objects with exact internal relationship counts. Zero-link retention,
-foreign attachments, junctions and POSIX directory nlink remain deferred. No volume,
-root, inode or namespace command is enabled. S1-3A must add reviewed typed staging
-(the generic transaction NUL-key fence remains intact), atomic bootstrap/ownership
-semantics and command/result/compatibility tests. Do not start S1-3A without approval.
+foreign attachments, junctions and POSIX directory nlink remain deferred. S1-2B enabled no writer; the now-authorized S1-3A implements only typed logical
+volume/root creation, documented below. Generic NUL-key writes remain blocked.
+
+## S1-3A review boundary
+
+[S1_3A_RESULTS.md](S1_3A_RESULTS.md) and [FILESYSTEM_BOOTSTRAP.md](FILESYSTEM_BOOTSTRAP.md)
+describe the explicit administrative creation subset and HGRP v6/HGRS v3 safeguards.
+This is not ordinary file/directory creation or advanced volume administration.
+Stop before S1-5A/S1-4A; neither planning nor this implementation authorizes them.

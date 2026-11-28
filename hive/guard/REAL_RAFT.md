@@ -1,5 +1,12 @@
 # Single-node development Raft (Stage 0 Commits 4–5)
 
+Current S1-3A compatibility is **HGRP v6 / HGRS v3**. Explicit administrative
+bootstrap and independent volume/root creation use new HGRC opcodes 56/57; old
+v1/v2 checkpoint reads are supported under the contracts below. Earlier stage
+version numbers describe their original implementation. See
+[FILESYSTEM_BOOTSTRAP.md](FILESYSTEM_BOOTSTRAP.md) for the current authoritative
+creation, retained/compacted-history protection and coordinated upgrade procedure.
+
 Current S1-2B compatibility is **HGRP v5 / HGRS v2**; old HGRS v1 is read-only
 compatible without HGFS. Earlier version numbers below describe the original Stage 0
 implementation. See [FILESYSTEM_GRAPH_VALIDATION.md](FILESYSTEM_GRAPH_VALIDATION.md)

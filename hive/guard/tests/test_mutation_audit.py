@@ -36,3 +36,11 @@ for filename,allowed in {
         owners.add(prior[-1].group(1))
     assert owners==allowed,(filename,owners,allowed)
 print('PASS every raw RocksDB write remains in its reviewed transactional or local/legacy-fenced owner')
+
+# S1-3A permits precisely two typed root/volume operations, not legacy inode writes.
+for opcode,owner in [('FS_BOOTSTRAP','FILESYSTEM_BOOTSTRAP'),('FS_CREATE_VOLUME','FILESYSTEM_VOLUME')]:
+    assert f'HG_MUTATION({opcode}, {owner}, 1)' in policy
+    assert opcode in inventory
+assert 'return k[0] &&' in (root/'guard/hive_guard_txn.c').read_text()
+assert 'hg_meta_txn_fs_create' in (root/'guard/hive_guard_fs_volume.c').read_text()
+print('PASS typed filesystem bootstrap/volume classification and generic NUL-key guard preserved')

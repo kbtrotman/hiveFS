@@ -1,4 +1,5 @@
 #include "hive_guard_txn.h"
+#include "hive_guard_fs_txn_internal.h"
 #include "hive_guard_txn_internal.h"
 #include "hive_guard_allocation.h"
 #include "hive_guard_kv_internal.h"
@@ -500,6 +501,38 @@ static int stage(struct hg_meta_txn *tx, const void *key, size_t klen,
     tx->entries[slot] = (struct entry){k, v, klen, length, deleted};
     tx->bytes = tx->bytes - old + klen + length;
     return 0;
+}
+
+static bool fs_root_key(const struct hg_fs_key *k)
+{
+    return k && (k->kind==HG_FS_VOLUME || k->kind==HG_FS_ANCHOR ||
+        (k->kind==HG_FS_INODE && k->u.inode.inode_id==HG_FS_ROOT_INODE));
+}
+int hg_meta_txn_fs_get(struct hg_meta_txn *tx,const struct hg_fs_key *key,struct hg_fs_record *out)
+{
+    int rc=ready(tx);if(rc)return rc;
+    if(!out || !fs_root_key(key))return failure(tx,-EOPNOTSUPP);
+    uint8_t k[HG_FS_MAX_KEY],*value=NULL;size_t kn,n;
+    rc=hg_fs_key_encode(key,k,sizeof(k),&kn);if(rc)return failure(tx,rc);
+    rc=get(tx,k,kn,&value,&n);
+    if(!rc)rc=hg_fs_record_decode(k,kn,value,n,out);
+    free(value);return rc && rc!=-ENOENT?failure(tx,rc):rc;
+}
+int hg_meta_txn_fs_create(struct hg_meta_txn *tx,const struct hg_fs_record *record)
+{
+    int rc=ready(tx);if(rc)return rc;
+    if(!record || (record->kind!=HG_FS_VOLUME && record->kind!=HG_FS_ANCHOR &&
+       (record->kind!=HG_FS_INODE || record->u.inode.oid.inode_id!=HG_FS_ROOT_INODE)))return failure(tx,-EOPNOTSUPP);
+    if((record->kind==HG_FS_VOLUME && record->u.volume.generation!=1) ||
+       (record->kind==HG_FS_ANCHOR && record->u.anchor.generation!=1))return failure(tx,-EINVAL);
+    uint8_t k[HG_FS_MAX_KEY],v[HG_FS_MAX_VALUE],*prior=NULL;size_t kn,vn,n;
+    rc=hg_fs_record_encode(record,k,sizeof(k),&kn,v,sizeof(v),&vn);if(rc)return failure(tx,rc);
+    if(record->kind==HG_FS_INODE && (record->u.inode.type!=HG_FS_DIRECTORY ||
+        record->u.inode.generation!=1 || record->u.inode.subdirectories))return failure(tx,-EINVAL);
+    rc=get(tx,k,kn,&prior,&n);free(prior);
+    if(!rc)return conflict(tx,HG_META_EXPECT_ABSENT);
+    if(rc!=-ENOENT)return rc;
+    return stage(tx,k,kn,v,vn,false);
 }
 
 int hg_meta_txn_put(struct hg_meta_txn *tx, const void *key, size_t klen, const void *value, size_t length)

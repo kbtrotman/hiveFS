@@ -1,5 +1,6 @@
 #include "hive_guard_metadata.h"
 #include "hive_guard_allocation.h"
+#include "hive_guard_fs_volume.h"
 /* The registry gives an explicit disposition to every codec operation. */
 enum { classified=0
 #define HG_MUTATION(name,kind,enabled) +1
@@ -33,6 +34,8 @@ bool hg_mutation_enabled(uint16_t opcode)
 bool hg_mutation_valid(const struct RaftCmd *cmd,uint64_t cluster)
 {
     if(!cmd || !hg_mutation_enabled(cmd->op_type))return false;
+    if(cmd->op_type==HG_OP_FS_BOOTSTRAP || cmd->op_type==HG_OP_FS_CREATE_VOLUME)
+        return hg_fs_volume_command_valid(&cmd->u.fs_volume,cluster);
     if(cmd->op_type==HG_OP_RESERVE_IDS_INTERNAL) {
         const struct RaftAllocationTxn *t=&cmd->u.allocation;uint8_t name[HG_ALLOCATION_NAME_SIZE];
         struct hg_allocation_scope scope={t->kind,t->cluster_id,t->origin_volume_id};
@@ -71,6 +74,13 @@ static size_t setting_value(const char *s,uint8_t value[264])
 int hg_mutation_begin(const struct RaftCmd *cmd,struct hg_meta_position position,
                      const void *canonical,size_t length,struct hg_meta_txn **tx)
 {
+    if(cmd->op_type==HG_OP_FS_BOOTSTRAP || cmd->op_type==HG_OP_FS_CREATE_VOLUME) {
+        const struct RaftFsVolumeTxn *t=&cmd->u.fs_volume;
+        if(!hg_fs_volume_command_valid(t,t->cluster_id))return -EOPNOTSUPP;
+        uint8_t scope[10]={'f','v'};for(unsigned i=0;i<8;++i)scope[2+i]=t->cluster_id>>(56-8*i);
+        struct hg_meta_identity id={scope,sizeof(scope),t->request,t->request_length};
+        return hg_meta_txn_begin(position,&id,canonical,length,tx);
+    }
     if(cmd->op_type==HG_OP_RESERVE_IDS_INTERNAL) {
         const struct RaftAllocationTxn *t=&cmd->u.allocation;
         if(!hg_mutation_valid(cmd,t->cluster_id))return -EOPNOTSUPP;
@@ -90,6 +100,7 @@ int hg_mutation_begin(const struct RaftCmd *cmd,struct hg_meta_position position
 }
 int hg_mutation_stage(const struct RaftCmd *cmd,struct hg_meta_txn *tx)
 {
+    if(cmd->op_type==HG_OP_FS_BOOTSTRAP || cmd->op_type==HG_OP_FS_CREATE_VOLUME)return hg_fs_volume_stage(cmd,tx);
     if(cmd->op_type==HG_OP_RESERVE_IDS_INTERNAL)return hg_allocation_stage(&cmd->u.allocation,tx,NULL);
     if(cmd->op_type==HG_OP_PUT_SETTING_TXN) {
         const struct RaftClusterSetting *s=&cmd->u.setting_txn.setting;

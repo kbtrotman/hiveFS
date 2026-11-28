@@ -1,10 +1,11 @@
 # S1-2A portable identity and foundational record codecs
 
 Scope: standalone codecs introduced by accepted S1-2A `f58e012b`, based on S1-1
-`28b34664`. **No persistent namespace writer, RPC or mutation opcode is enabled.**
+`28b34664`. S1-3A now uses these unchanged codecs for narrowly authorized logical
+volume/root bootstrap and creation; ordinary namespace writers/RPCs remain disabled.
 S1-2B integrates these unchanged bytes with graph/checkpoint/recovery validation in
-[FILESYSTEM_GRAPH_VALIDATION.md](FILESYSTEM_GRAPH_VALIDATION.md). Managed records
-are exercised only as isolated test fixtures; no owner dataset is adopted. Existing
+[FILESYSTEM_GRAPH_VALIDATION.md](FILESYSTEM_GRAPH_VALIDATION.md). Managed records are now created only by the narrow S1-3A authoritative operations
+and isolated tests; no legacy owner dataset is adopted. Existing
 Stage 0 record schemas are unchanged; checkpoint/peer compatibility advances explicitly.
 
 Implementation: [hive_guard_fs_codec.h](hive_guard_fs_codec.h) and
@@ -224,7 +225,10 @@ classification and complete graph/recovery validation, documented in
 [FILESYSTEM_GRAPH_VALIDATION.md](FILESYSTEM_GRAPH_VALIDATION.md). The classifier test
 now checks all five families and anchor cluster mismatch without opening a store.
 S1-2A bytes, HGRC commands, old record/counter schemas, limits and retention are unchanged;
-S1-2B compatibility is HGRP v5 / HGRS v2. No namespace writer/RPC is activated.
+Current S1-3A compatibility is HGRP v6 / HGRS v3; see
+[FILESYSTEM_BOOTSTRAP.md](FILESYSTEM_BOOTSTRAP.md). Its typed transaction interface
+creates only logical volumes, reserved roots and the explicit bootstrap anchor.
+Ordinary namespace mutations and external filesystem RPCs remain disabled.
 
 ## Verification entry points
 

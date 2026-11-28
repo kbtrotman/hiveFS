@@ -250,3 +250,11 @@ positive-link boundary, uninitialized versus incomplete namespace distinction, r
 boundaries and HGRP v5/HGRS v2 compatibility. No operation-specific transaction or
 namespace writer is activated. Generic metadata transactions still refuse NUL-prefixed
 application keys; typed HGFS staging is a separately reviewed S1-3A dependency.
+
+## S1-3A explicit bootstrap/volume creation
+
+[FILESYSTEM_BOOTSTRAP.md](FILESYSTEM_BOOTSTRAP.md) implements only explicit governance
+bootstrap and independent additional logical volumes with atomic reserved roots.
+Root generations/attributes, typed staging, request results and old-history/checkpoint
+safeguards are documented there. The accepted record bytes and graph invariants are
+unchanged. No ordinary namespace mutations or advanced volume policy is enabled.

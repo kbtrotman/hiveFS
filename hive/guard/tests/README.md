@@ -291,3 +291,31 @@ No unavailable prerequisite is silently treated as passing. Run full Stage 0 nor
 and ASan/UBSan acceptance and mutation audit as separate regression gates. New focused
 tests are not silently counted as Stage 0 suites. Current results and limitations are
 in [../S1_2B_RESULTS.md](../S1_2B_RESULTS.md).
+
+## S1-3A authoritative volume and bootstrap tests
+
+```sh
+make -C hive/guard test-fs-volume
+SANITIZE=1 make -C hive/guard test-fs-volume
+```
+
+The unit executable uses real RocksDB transactions for attributes/roots, typed absence
+conflict rollback, allocation gaps/exhaustion, codec golden bytes, results and retry
+behavior. The process suite creates all tested namespaces through actual authoritative
+HGRC 56/57 commands, real libraft commitment and durable application; offline insertion
+is not used as a creation substitute. The standalone test observer reads stopped
+private stores; it is never linked into the guard. Test-only allocation transport is
+used only to establish legitimate consumed ranges/exhaustion with the existing real
+reservation command. A plain normal daemon also proves public allocation/fixture
+endpoints remain disabled.
+
+Processes cover single-node and three-voter-plus-learner groups, concurrent creates,
+committed-but-unapplied leader death, quorum partition/conflicting requests, all eight
+existing durability kill boundaries, uncertain RocksDB write errors, full-history
+reconstruction from a captured earlier empty DB, native checkpoint transfer/restart,
+root attributes/counters and independent physical data. Actual accepted Stage 0 and
+S1-2B source builds prove local full-history/checkpoint refusal; a real S1-2B peer is
+isolated, then upgraded/catches up. `HG_STAGE0_BINARY` / `HG_S12B_BINARY` can supply
+known older builds; otherwise the runner git-archives the exact accepted commits in
+/tmp. Libraries/consensus are real; no production fixture mutation interface is added.
+See [../S1_3A_RESULTS.md](../S1_3A_RESULTS.md) for actual final counts/limitations.

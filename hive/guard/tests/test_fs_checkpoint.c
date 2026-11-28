@@ -43,7 +43,7 @@ int main(int argc,char **argv)
     hg_meta_txn_abort(&tx);fixture_close(&blocked);
     struct hg_meta_position untouched;assert(!hg_meta_store_applied(&untouched) && !untouched.index);
     seed();assert(!hg_snapshot_validate_store(73));
-    assert(!hg_snapshot_export(73,group,(struct hg_meta_position){2,7},&bytes,&length));assert(bytes[5]==2);
+    assert(!hg_snapshot_export(73,group,(struct hg_meta_position){2,7},&bytes,&length));assert(bytes[5]==3);
     struct hg_snapshot_view view={0};assert(!hg_snapshot_decode(bytes,length,73,group,&view));
     /* Old v1 cannot carry HGFS, even if a sender reseals its checksum. */
     uint8_t *old=malloc(length);assert(old);memcpy(old,bytes,length);old[5]=1;checksum(old,length);

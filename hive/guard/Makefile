@@ -151,3 +151,7 @@ test-fs-graph:
 
 test-fs-recovery: $(MAIN)
 	bash tests/run_fs_recovery_tests.sh
+
+.PHONY: test-fs-volume
+test-fs-volume: $(MAIN)
+	bash tests/run_fs_volume_tests.sh

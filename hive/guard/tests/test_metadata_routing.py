@@ -120,7 +120,7 @@ class ClusterRouting(Cluster):
         old=b'HGRP\0\1\0\0'+hashlib.sha256((self.root/'cluster.manifest').read_bytes()).digest()
         with socket.create_connection(('127.0.0.2',self.ports[target][2]),timeout=3) as peer:
             peer.sendall(native+old)
-            self.assertEqual(exact(peer,40)[:8],b'HGRP\0\5\0\0')
+            self.assertEqual(exact(peer,40)[:8],b'HGRP\0\6\0\0')
             try:self.assertEqual(peer.recv(1),b'')
             except ConnectionResetError:pass
         self.assertEqual(self.rpc(target,'metadata_digest'),before)

@@ -58,6 +58,10 @@ static void sample_command(struct RaftCmd *cmd, uint8_t opcode)
     cmd->op_type = opcode;
     uint64_t seed = UINT64_C(0x0102030405060708);
     switch (opcode) {
+    case HG_OP_FS_BOOTSTRAP: case HG_OP_FS_CREATE_VOLUME:
+        cmd->u.fs_volume.request_length=6;memcpy(cmd->u.fs_volume.request,"sample",6);
+        cmd->u.fs_volume.cluster_id=1;cmd->u.fs_volume.mode=0755;cmd->u.fs_volume.uid=UINT32_MAX;
+        cmd->u.fs_volume.created.seconds=INT64_MIN;cmd->u.fs_volume.created.nanoseconds=999999999;break;
     case HG_OP_RESERVE_IDS_INTERNAL:
         cmd->u.allocation.request_length=6;memcpy(cmd->u.allocation.request,"sample",6);
         cmd->u.allocation.cluster_id=1;cmd->u.allocation.kind=2;cmd->u.allocation.origin_volume_id=UINT64_MAX;

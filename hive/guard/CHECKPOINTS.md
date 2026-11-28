@@ -1,5 +1,12 @@
 # Raft metadata checkpoints (Stage 0 Commit 7, extended in S1-2B)
 
+Current S1-3A compatibility is **HGRP v6 / HGRS v3**. Explicit administrative
+bootstrap and independent volume/root creation use new HGRC opcodes 56/57; old
+v1/v2 checkpoint reads are supported under the contracts below. Earlier stage
+version numbers describe their original implementation. See
+[FILESYSTEM_BOOTSTRAP.md](FILESYSTEM_BOOTSTRAP.md) for the current authoritative
+creation, retained/compacted-history protection and coordinated upgrade procedure.
+
 ## Existing snapshot audit and reuse decisions (before implementation)
 
 | Responsibility | Existing source/functions | Decision |
@@ -25,7 +32,7 @@ initialization code remains where it is, extended only for snapshot-aware recove
 | --- | --- | --- |
 | NUL HGTX, version 1 | Manifest, actual metadata applied position, requests/results, transactional counters, receipts | Replicated; validate exact subtype/shape/relationships; retain all history |
 | gs, BE schema 1 | Guard-admin settings | Replicated; exact key/cluster/name and HGSV value validation |
-| NUL HGFS, schema 1 | Logical volume, inode, dentry, reverse ordinary alias, namespace anchor | Replicated in HGRS v2; shared record decoding and complete graph/allocation validation; no writers |
+| NUL HGFS, schema 1 | Logical volume, inode, dentry, reverse ordinary alias, namespace anchor | Replicated in HGRS v2/v3; shared record decoding and complete graph/allocation validation; no writers |
 | ed | Physical fragment bytes, native u64 handle | Node-local; exclude only exact 10-byte keys |
 | ea | Physical allocation high-water, LE u32 node ID/value | Node-local; exclude only exact 6-byte keys and 4-byte values |
 | sb, vr, de, in | Legacy native immutable metadata objects | Unadopted authoritative intent; fail checkpoint rather than silently include/discard |
@@ -57,7 +64,7 @@ The HGRS format is independent of C structures. All integers are big-endian:
 | Offset | Field |
 | --- | --- |
 | 0 | magic HGRS (4 bytes) |
-| 4 | schema u16=2, reserved u16=0 |
+| 4 | schema u16=3, reserved u16=0 (read v1/no-HGFS and v2 compatible) |
 | 8 | cluster ID u64 |
 | 16 | actual Raft checkpoint term u64 |
 | 24 | actual Raft checkpoint index u64 |
@@ -147,10 +154,11 @@ Tests exercise the guards under actual repeated snapshot transfer and sanitizers
 
 ## Compatibility, retention and operator procedure
 
-Cluster peers now require **HGRP v5** for graph-aware checkpoint/recovery validation.
-New HGRS v2 uses the unchanged v1 header/record layout and limits; old v1 is accepted
-only without HGFS. Old snapshot decoders explicitly reject v2 even without filesystem
-records. Stage 0 v4 peers cannot participate with v5. See
+Cluster peers now require **HGRP v6** for authoritative volume/root creation.
+New HGRS v3 uses the unchanged v1/v2 header/record layout and limits; old v1 is accepted
+only without HGFS, and valid v2 remains readable. Old S1-2B decoders reject v3 and
+unknown creation opcodes 56/57, protecting both compacted and full retained history.
+Stage 0 v4 and S1-2B v5 peers cannot participate with v6. See
 [FILESYSTEM_GRAPH_VALIDATION.md](FILESYSTEM_GRAPH_VALIDATION.md) for invariants and
 downgrade restrictions. Stop/upgrade all members together and restart with
 the same stores, identities and manifest, without --initialize or --prepare-cluster.

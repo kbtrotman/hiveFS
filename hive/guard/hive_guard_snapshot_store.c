@@ -51,7 +51,7 @@ int hg_snapshot_decode(const void *bytes,size_t length,uint64_t cluster,const ui
     if(!bytes || !group || !out || !cluster || length<HG_SNAPSHOT_HEADER+32 || length>HG_SNAPSHOT_MAX_BYTES)return -EMSGSIZE;
     const uint8_t *b=bytes;uint8_t hash[32];struct hg_snapshot_view v={0};
     if(memcmp(b,"HGRS",4) || get(b+6,2))return -EBADMSG;
-    if(get(b+4,2)!=1 && get(b+4,2)!=2)return -EPROTONOSUPPORT;
+    if(get(b+4,2)!=1 && get(b+4,2)!=2 && get(b+4,2)!=3)return -EPROTONOSUPPORT;
     if(get(b+8,8)!=cluster || memcmp(b+56,group,32))return -EXDEV;
     v.cluster=cluster;memcpy(v.group,group,32);
     v.checkpoint=(struct hg_meta_position){get(b+16,8),get(b+24,8)};
@@ -77,7 +77,7 @@ int hg_snapshot_decode(const void *bytes,size_t length,uint64_t cluster,const ui
     struct hg_fs_graph_info graph={0};
     if(!rc)rc=hg_meta_snapshot_controls(v.records,v.count,v.metadata);
     if(!rc)rc=hg_fs_graph_validate(v.records,v.count,cluster,&graph);
-    if(!rc && graph.initialized && (!v.metadata.index || get(b+4,2)!=2))rc=-EPROTONOSUPPORT;
+    if(!rc && graph.initialized && (!v.metadata.index || get(b+4,2)<2))rc=-EPROTONOSUPPORT;
     if(rc){hg_snapshot_view_close(&v);return rc;}*out=v;return 0;
 }
 /* Shared consistent sequence capture. No invented Raft position is needed to
@@ -150,9 +150,9 @@ int hg_snapshot_export(uint64_t cluster,const uint8_t group[32],struct hg_meta_p
     if(!out || !length || !group || !cluster)return -EINVAL;
     *out=NULL;*length=0;uint8_t *b=NULL;size_t used=0,count=0;
     int rc=capture(cluster,false,&b,&used,&count);if(rc)return rc;
-    /* V2 is a capability marker: old snapshot decoders reject even an empty
-     * graph written by this implementation. V1 remains read-only compatible. */
-    memcpy(b,"HGRS\0\2\0\0",8);put(b+8,cluster,8);put(b+16,checkpoint.term,8);put(b+24,checkpoint.index,8);
+    /* V3 is a creation-capability marker: old snapshot decoders reject even an empty
+     * graph written by this implementation. V1/no-HGFS and V2 remain read-only compatible. */
+    memcpy(b,"HGRS\0\3\0\0",8);put(b+8,cluster,8);put(b+16,checkpoint.term,8);put(b+24,checkpoint.index,8);
     put(b+48,count,4);put(b+52,used-HG_SNAPSHOT_HEADER,4);memcpy(b+56,group,32);rc=sha(b,used,b+used);
     struct hg_snapshot_view view={0};
     if(!rc)rc=hg_snapshot_decode(b,used+32,cluster,group,&view);

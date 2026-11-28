@@ -1,7 +1,15 @@
 # Foundational filesystem graph validation (S1-2B)
 
+Current S1-3A compatibility is **HGRP v6 / HGRS v3**. Explicit administrative
+bootstrap and independent volume/root creation use new HGRC opcodes 56/57; old
+v1/v2 checkpoint reads are supported under the contracts below. Earlier stage
+version numbers describe their original implementation. See
+[FILESYSTEM_BOOTSTRAP.md](FILESYSTEM_BOOTSTRAP.md) for the current authoritative
+creation, retained/compacted-history protection and coordinated upgrade procedure.
+
 This is complete committed-state verification, not an operation or lookup API.
-The S1-2A HGFS/HGFR/OID bytes remain unchanged. No namespace writer is enabled.
+The S1-2A HGFS/HGFR/OID bytes remain unchanged. Only the narrow S1-3A
+volume/root creation path is enabled; ordinary namespace writers remain disabled.
 The shared record codec validates individual records; `hive_guard_fs_graph.c/.h`
 validates relationships; future typed transactions must enforce operation-specific
 preconditions locally. Ordinary lookups/mutations must not scan the whole graph.
@@ -126,15 +134,14 @@ manifest; do not initialize or prepare again. A valid Stage 0 no-HGFS full-histo
 v1-checkpoint store recovers without migration. V4 peers cannot participate with v5.
 Source rollback is not downgrade permission: after any v2 checkpoint old binaries
 refuse recovery. Old classifiers cannot validate HGFS. An old full-history executable
-is not guaranteed to notice offline fixture HGFS at startup; this phase adds no
-writer that can create such a production state. Do not launch it on an HGFS-bearing
-store. S1-3A must use an old-binary-rejected command/capability gate before enabling
-bootstrap, in addition to the typed staging and operation tests below. An all-old,
+is not guaranteed to notice offline fixture HGFS at startup; S1-2B added no writer. S1-3A closes this limitation for authoritative creation
+with unknown-to-old opcodes 56/57 and HGRS v3. Do not launch an old binary on an
+HGFS-bearing store or remove required history. An all-old,
 no-HGFS/no-v2 state with only unchanged supported commands may remain readable,
 but mixed peers are unsupported. Prefer verified pre-upgrade backups
 of the complete bound store pair; do not remove checkpoints/segments to force rollback.
 
-Before S1-3A: approve the exact atomic governance/volume/root bootstrap command and
+At S1-2B review the pending creation gates were: approve the exact atomic governance/volume/root bootstrap command and
 trust/ownership boundary; add typed HGFS staging because the current generic transaction
 API intentionally rejects NUL-prefixed application keys; add deterministic operation
 and result validation/replay tests and a suitable peer gate for any new opcode. Before
@@ -142,3 +149,7 @@ S1-4A: settle checked count updates/client link limits, parent/root mutation pro
 attribute permissions and empty-object semantics. POSIX reported directory nlink,
 zero-link lifecycle and all foreign attachment/retirement/view behavior remain deferred.
 Checkpoint adoption is not authorization to enable those operations or production.
+
+S1-3A now implements those narrow creation/staging/history gates; see
+[FILESYSTEM_BOOTSTRAP.md](FILESYSTEM_BOOTSTRAP.md). Ordinary object creation, lookup,
+retained lifecycle and all later operation/policy approvals remain separate work.

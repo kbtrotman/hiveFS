@@ -250,3 +250,12 @@ cluster-volume and originating-volume inode scopes. Future creation must compose
 reservation and all object/dentry writes inside the same transaction. The internal
 reservation command has no normal daemon RPC; allocation integration tests expose
 it only through a separately linked administrative bridge.
+
+## S1-3A narrow filesystem staging
+
+The generic NUL/HGFS key prohibition remains. `hive_guard_fs_txn_internal.h` adds
+only typed volume/anchor/reserved-root get/create helpers implemented inside the same
+transaction engine with shared get/stage/absence checks and resource limits. Actual
+volume/bootstrap operations stage allocation and records plus existing controls in
+one sync batch after real Raft commitment. See [FILESYSTEM_BOOTSTRAP.md](FILESYSTEM_BOOTSTRAP.md).
+No second commit path or arbitrary-key external API is added.

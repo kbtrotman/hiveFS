@@ -167,3 +167,17 @@ credentials or filesystem access.
 See [STAGE0_ARCHITECTURE.md](STAGE0_ARCHITECTURE.md) for source responsibilities,
 [STAGE0_VERIFICATION.md](STAGE0_VERIFICATION.md) for acceptance coverage and limits,
 and [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md) for remaining contracts.
+
+## S1-3A authorized additions (earlier legacy classifications remain fenced)
+
+| Command | Owner and route | Atomic boundary | Restrictions |
+| --- | --- | --- | --- |
+| FS_BOOTSTRAP (56) | Authoritative HGFS; uid-only administrative control -> real Raft -> hg_fs_volume_stage -> typed hg_meta_txn_fs_create | Typed volume reservation + governance VOLUME/root INODE/ANCHOR + HGVR result + request/receipt/actual applied position | Explicit uninitialized bootstrap only; no physical assignment or ordinary inode allocation |
+| FS_CREATE_VOLUME (57) | Same authoritative typed route | Typed volume reservation + independent VOLUME/root INODE + result/controls | Requires anchor; leaves anchor unchanged and creates no attachment |
+
+No arbitrary-key transaction API is exposed. Generic NUL/HGFS puts/gets/deletes
+remain denied; the narrow internal typed API accepts only volume, reserved-root
+inode and anchor records with absence checks. No additional raw RocksDB write owner
+is introduced. No SQL/legacy inode, namespace/content publication or reclamation route
+is enabled. Administrative permission is the existing private uid-owned Unix socket,
+not production authorization. No caller supplies a volume identity or placement.

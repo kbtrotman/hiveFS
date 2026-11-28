@@ -8,6 +8,7 @@
  */
 #pragma once
 #include <stdint.h>
+#include "hive_guard_fs_codec.h"
 #include <string.h>
 #include <assert.h>
 #include <stdio.h>
@@ -358,6 +359,11 @@ struct RaftAllocationTxn {
     uint64_t cluster_id,origin_volume_id,count;
     uint8_t kind;
 };
+/* Explicit administrative filesystem create inputs; never serialized natively. */
+struct RaftFsVolumeTxn {
+    uint16_t request_length;uint8_t request[128];uint64_t cluster_id;
+    uint32_t mode,uid,gid;struct hg_fs_time created;
+};
 struct RaftCmd {
     uint8_t op_type;
     uint8_t reserved[3];
@@ -375,6 +381,7 @@ struct RaftCmd {
         struct RaftSettingTxn setting_txn;
         struct RaftSettingsTxn settings_txn;
         struct RaftAllocationTxn allocation;
+        struct RaftFsVolumeTxn fs_volume;
         struct RaftClusterCert  cluster_cert;
         struct RaftClusterAudit cluster_audit;
         struct RaftJoinSec join_sec;

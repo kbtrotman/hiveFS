@@ -304,3 +304,11 @@ root exceptions, alias equality and internal relationship counts are checked; fo
 attachments and zero-link retained objects explicitly refuse. This restriction does
 not narrow the composite schema or decide deferred POSIX nlink, quota, lifetime or
 view policies. No mutation, lookup API, junction or bootstrap is implemented.
+
+## S1-3A explicit bootstrap/volume creation
+
+[FILESYSTEM_BOOTSTRAP.md](FILESYSTEM_BOOTSTRAP.md) implements only explicit governance
+bootstrap and independent additional logical volumes with atomic reserved roots.
+Root generations/attributes, typed staging, request results and old-history/checkpoint
+safeguards are documented there. The accepted record bytes and graph invariants are
+unchanged. No ordinary namespace mutations or advanced volume policy is enabled.

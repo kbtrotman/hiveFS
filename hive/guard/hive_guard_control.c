@@ -2,6 +2,7 @@
 #include "hive_guard_control_internal.h"
 #include "hive_guard_consensus.h"
 #include "hive_guard_metadata.h"
+#include "hive_guard_fs_volume.h"
 #include "hive_guard_kv.h"
 #include "../common/hive_common_config.h"
 #include <inttypes.h>
@@ -66,6 +67,36 @@ static int settings_request(const struct hg_runtime_config *cfg,const struct hiv
     qsort(t->edits,t->count,sizeof(*t->edits),edit_order);
     return hg_mutation_valid(cmd,cfg->cluster_id)?0:-EINVAL;
 }
+/* Integer text is parsed exactly, never through JSON floating point. */
+static int number(const struct hive_config_value *root,const char *key,uint64_t maximum,uint64_t fallback,uint64_t *out)
+{
+    const struct hive_config_value *v=hive_config_get(root,key);
+    if(!v){*out=fallback;return 0;}
+    if(v->type!=HIVE_CONFIG_NUMBER || !v->text || !*v->text || strspn(v->text,"0123456789")!=strlen(v->text))return -EINVAL;
+    errno=0;char *end;unsigned long long x=strtoull(v->text,&end,10);
+    if(errno || *end || x>maximum)return -EINVAL;
+    *out=x;return 0;
+}
+static int volume_request(const struct hg_runtime_config *cfg,const struct hive_config_value *root,bool bootstrap,struct RaftCmd *cmd)
+{
+    const char *const allowed[]={"op","request_id","mode","uid","gid","created_seconds","created_nanoseconds"};
+    if(cfg->mode!=HG_MODE_DEVELOPMENT && cfg->mode!=HG_MODE_CLUSTER_TEST)return -EOPNOTSUPP;
+    if(!fields(root,allowed,7))return -EINVAL;
+    const char *id=string(root,"request_id");
+    const struct hive_config_value *seconds=hive_config_get(root,"created_seconds"),*ns=hive_config_get(root,"created_nanoseconds");
+    if(!id || !*id || strlen(id)>128 || !seconds || !ns || seconds->type!=HIVE_CONFIG_NUMBER ||
+       !seconds->text || !*seconds->text)return -EINVAL;
+    const char *digits=seconds->text+(*seconds->text=='-');
+    if(!*digits || strspn(digits,"0123456789")!=strlen(digits))return -EINVAL;
+    errno=0;char *end;long long sec=strtoll(seconds->text,&end,10);if(errno || *end)return -EINVAL;
+    uint64_t mode,uid,gid,nanos;
+    if(number(root,"mode",07777,0755,&mode) || number(root,"uid",UINT32_MAX,0,&uid) ||
+       number(root,"gid",UINT32_MAX,0,&gid) || number(root,"created_nanoseconds",999999999,0,&nanos))return -EINVAL;
+    cmd->op_type=bootstrap?HG_OP_FS_BOOTSTRAP:HG_OP_FS_CREATE_VOLUME;
+    struct RaftFsVolumeTxn *t=&cmd->u.fs_volume;t->request_length=strlen(id);memcpy(t->request,id,t->request_length);
+    t->cluster_id=cfg->cluster_id;t->mode=mode;t->uid=uid;t->gid=gid;t->created=(struct hg_fs_time){sec,nanos};
+    return hg_mutation_valid(cmd,cfg->cluster_id)?0:-EINVAL;
+}
 void hg_guard_control_request(const struct hg_runtime_config *cfg, const char *input, size_t length,
                     char response[4096])
 {
@@ -87,6 +118,23 @@ void hg_guard_control_request(const struct hg_runtime_config *cfg, const char *i
         if(!rc) {
             snprintf(response,4096,"{\"status\":0,\"checkpoint_requested\":true,\"index\":%"PRIu64"}",index);
             hive_config_free(root);return;
+        }
+    } else if(!rc && op && (!strcmp(op,"fs_bootstrap") || !strcmp(op,"fs_volume_create"))) {
+        struct RaftCmd cmd={0};rc=volume_request(cfg,root,!strcmp(op,"fs_bootstrap"),&cmd);
+        if(!rc) {
+            struct hg_meta_result result;rc=hg_consensus_submit(&cmd,&result,&index);
+            if(!rc) {
+                struct hg_fs_volume_result created={0};
+                if(!result.code)rc=hg_fs_volume_result_decode(result.data,result.length,&created);
+                if(!rc) {
+                    snprintf(response,4096,"{\"status\":0,\"outcome\":%u,\"index\":%"PRIu64
+                        ",\"original_index\":%"PRIu64",\"replayed\":%s,\"volume_id\":%"PRIu64
+                        ",\"root\":{\"origin_volume_id\":%"PRIu64",\"inode_id\":%"PRIu64"}}",
+                        result.code,index,result.original_position.index,result.replayed?"true":"false",
+                        created.volume_id,created.root.origin_volume_id,created.root.inode_id);
+                    hive_config_free(root);return;
+                }
+            }
         }
     } else if (!rc && op && (!strcmp(op,"setting_put") || !strcmp(op,"settings_txn"))) {
         struct RaftCmd cmd={0};
