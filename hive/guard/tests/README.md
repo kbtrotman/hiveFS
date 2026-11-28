@@ -6,8 +6,9 @@ golden key/value vectors, identity/attribute/name bounds, signed timestamp encod
 raw-byte ordering and prefix isolation, alias/origin independence, malformed inputs
 and unchanged decode outputs. Native and packed/short-enum layouts run identical
 775-prefix/5000-arbitrary-frame/7000-mutation cases and compare wire bytes. A linked
-actual snapshot-classifier test proves the new families still reject managed adoption.
-No namespace writer/RPC/graph/recovery integration is implemented. See
+actual snapshot-classifier test checks supported families and rejects anchor cluster
+mismatch. S1-2B adds separate graph/checkpoint/recovery tests below. No namespace
+writer or RPC is enabled. See
 [FILESYSTEM_CODEC_FORMAT.md](../FILESYSTEM_CODEC_FORMAT.md) for exact layouts and scope.
 
 ## Complete Stage 0 acceptance (Commit 9)
@@ -259,3 +260,34 @@ allocation, concurrency, failover/retry, quorum loss, uncertain writes, process 
 voter/learner checkpoint catch-up and physical counter isolation. The separately linked
 RPC bridge changes only test exposure; no production FSM or consensus is mocked.
 Normal guard allocation RPC names explicitly reject. See [ALLOCATION.md](../ALLOCATION.md).
+
+## S1-2B graph, checkpoint and recovery tests
+
+```sh
+make -C hive/guard test-fs-codec test-fs-graph test-fs-recovery
+SANITIZE=1 make -C hive/guard test-fs-codec test-fs-graph test-fs-recovery
+```
+
+`test_fs_graph.c` is pure fixture/unit validation, including a 120005-record graph
+and iterative 40000-directory chain. `test_fs_checkpoint.c` uses real private RocksDB
+stores for graph-aware export/atomic install, invalid graph refusal, injected uncertain
+write outcomes, corruption checks and local ed/ea isolation. The generic transaction
+NUL-key guard stays intact: HGFS data is explicitly fixture-constructed offline.
+
+`test_fs_recovery.py` uses independent real guard/libraft/RocksDB processes. Its
+separately compiled offline editor is never linked into any guard. Fixture namespace
+bytes test native checkpoint/equal/ahead/behind recovery; they are not Raft namespace
+commands and do not qualify creation semantics. The runner also builds exact accepted
+Stage 0 source `939e965b` using git archive in /tmp (or uses `HG_STAGE0_BINARY` when
+explicitly supplied), creates genuine v1 checkpoints/retained logs, and verifies new
+recovery without initialization, old-binary refusal after v2, real old/new peer isolation followed by upgraded catch-up, and
+four-process graph-bearing snapshot transfer to a lagging learner with local fragment
+preservation. A separate >32 MiB valid Stage 0 receipt-history fixture reopens while
+unchanged checkpoint export limits still refuse. Old shared libraries/binary are not made
+sanitized by testing a sanitized current executable. No user store is opened.
+
+All tests need installed dependencies; recovery tests need local sockets/processes.
+No unavailable prerequisite is silently treated as passing. Run full Stage 0 normal
+and ASan/UBSan acceptance and mutation audit as separate regression gates. New focused
+tests are not silently counted as Stage 0 suites. Current results and limitations are
+in [../S1_2B_RESULTS.md](../S1_2B_RESULTS.md).

@@ -23,6 +23,6 @@ compat=(-std=gnu11 -g -O1 -Wall -Wextra -Werror -ffunction-sections -fdata-secti
 if [[ ${SANITIZE:-0} == 1 ]]; then
     compat+=(-O0 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-pie -no-pie)
 fi
-"$cc" "${compat[@]}" "$guard_dir"/hive_guard_{fs_codec,snapshot_store,txn,allocation,raft}.c \
+"$cc" "${compat[@]}" "$guard_dir"/hive_guard_{fs_codec,fs_graph,snapshot_store,txn,allocation,raft}.c \
     "$guard_dir/tests/test_fs_codec_fences.c" -Wl,--gc-sections -lrocksdb -lcrypto -lpthread -o "$build/fences"
 "$build/fences"

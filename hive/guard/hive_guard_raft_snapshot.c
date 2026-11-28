@@ -59,7 +59,8 @@ int hg_raft_snapshot_restore(struct raft_fsm *fsm,struct raft_buffer *buffer)
     else if(durable.index>view.metadata.index)rc=-ESTALE;
     else if(durable.index==view.metadata.index)rc=hg_snapshot_store_matches(&view,false);
     else rc=hg_snapshot_install(&view);
-    if(rc)failed("RocksDB installation",rc);
+    if(!rc)rc=hg_snapshot_validate_store(s.cluster);
+    if(rc)failed("RocksDB installation/graph validation",rc);
     event("snapshot_installed",index);
     hg_snapshot_view_close(&view);
     /* libraft's restore callback transfers ownership of data to the FSM. */

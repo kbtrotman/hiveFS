@@ -2,6 +2,8 @@
 #include "hive_guard_txn_internal.h"
 #include "hive_guard_kv_internal.h"
 #include "hive_guard_metadata.h"
+#include "hive_guard_fs_codec.h"
+#include "hive_guard_fs_graph.h"
 #include <errno.h>
 #include <openssl/evp.h>
 #include <stdlib.h>
@@ -22,6 +24,12 @@ int hg_snapshot_record_class(const void *key,size_t n,const void *value,size_t l
     if(n>=2 && !memcmp(k,"ed",2))return n==10 && length && length<=4u*1024u*1024u?0:-EBADMSG;
     if(n>=2 && !memcmp(k,"ea",2))return n==6 && length==4?0:-EBADMSG;
     if(length>HG_META_MAX_VALUE)return -E2BIG;
+    if(n>=5 && !memcmp(k,"\0HGFS",5)) {
+        struct hg_fs_record record;
+        int rc=hg_fs_record_decode(key,n,value,length,&record);
+        if(!rc && record.kind==HG_FS_ANCHOR && record.u.anchor.cluster_id!=cluster)rc=-EXDEV;
+        return rc?rc:1;
+    }
     if(n>=5 && !memcmp(k,HG_META_CONTROL_PREFIX,5)) {
         if(n<7 || k[5]!=1 || k[6]<1 || k[6]>5)return -EPROTONOSUPPORT;
         if(k[6]==4){int rc=hg_meta_counter_record_validate(key,n,value,length,cluster);if(rc)return rc;}
@@ -43,7 +51,7 @@ int hg_snapshot_decode(const void *bytes,size_t length,uint64_t cluster,const ui
     if(!bytes || !group || !out || !cluster || length<HG_SNAPSHOT_HEADER+32 || length>HG_SNAPSHOT_MAX_BYTES)return -EMSGSIZE;
     const uint8_t *b=bytes;uint8_t hash[32];struct hg_snapshot_view v={0};
     if(memcmp(b,"HGRS",4) || get(b+6,2))return -EBADMSG;
-    if(get(b+4,2)!=1)return -EPROTONOSUPPORT;
+    if(get(b+4,2)!=1 && get(b+4,2)!=2)return -EPROTONOSUPPORT;
     if(get(b+8,8)!=cluster || memcmp(b+56,group,32))return -EXDEV;
     v.cluster=cluster;memcpy(v.group,group,32);
     v.checkpoint=(struct hg_meta_position){get(b+16,8),get(b+24,8)};
@@ -66,12 +74,17 @@ int hg_snapshot_decode(const void *bytes,size_t length,uint64_t cluster,const ui
         if(i && order(v.records[i-1].key,v.records[i-1].key_length,r->key,r->key_length)>=0){rc=-EBADMSG;break;}
     }
     if(!rc && cursor!=end)rc=-EBADMSG;
+    struct hg_fs_graph_info graph={0};
     if(!rc)rc=hg_meta_snapshot_controls(v.records,v.count,v.metadata);
+    if(!rc)rc=hg_fs_graph_validate(v.records,v.count,cluster,&graph);
+    if(!rc && graph.initialized && (!v.metadata.index || get(b+4,2)!=2))rc=-EPROTONOSUPPORT;
     if(rc){hg_snapshot_view_close(&v);return rc;}*out=v;return 0;
 }
-int hg_snapshot_export(uint64_t cluster,const uint8_t group[32],struct hg_meta_position checkpoint,uint8_t **out,size_t *length)
+/* Shared consistent sequence capture. No invented Raft position is needed to
+ * validate a live store; the checkpoint envelope is added only by export. */
+static int capture(uint64_t cluster,bool graph_only,uint8_t **out,size_t *length,size_t *records)
 {
-    if(!out || !length || !group || !cluster)return -EINVAL;
+    if(!out || !length || !records || !cluster)return -EINVAL;
     *out=NULL;*length=0;
     if(hg_kv_metadata_owned())return -EDEADLK;
     rocksdb_t *db=hg_kv_metadata_lock();
@@ -86,12 +99,22 @@ int hg_snapshot_export(uint64_t cluster,const uint8_t group[32],struct hg_meta_p
     rocksdb_readoptions_set_snapshot(ro,snapshot);
     rocksdb_iterator_t *it=rocksdb_create_iterator(db,ro);
     if(!it){rocksdb_readoptions_destroy(ro);rocksdb_release_snapshot(db,snapshot);return -ENOMEM;}
+    /* Large valid Stage 0 receipt histories must still reopen when checkpoint
+     * export is capped. A live graph scan retains only HGFS and typed allocation
+     * authorities, and retains none when no namespace exists. Store_open already
+     * verifies the complete control chain; install/decode verifies incoming ones. */
+    rocksdb_iter_seek(it,"\0HGFS",5);
+    size_t first_length=0;const char *first=rocksdb_iter_valid(it)?rocksdb_iter_key(it,&first_length):NULL;
+    bool has_fs=first && first_length>=5 && !memcmp(first,"\0HGFS",5);
     size_t used=HG_SNAPSHOT_HEADER,capacity=4096,count=0;uint8_t *b=calloc(1,capacity);
     if(!b)rc=-ENOMEM;
     for(rocksdb_iter_seek_to_first(it);!rc && rocksdb_iter_valid(it);rocksdb_iter_next(it)) {
         size_t n,m;const char *key=rocksdb_iter_key(it,&n),*value=rocksdb_iter_value(it,&m);
         int kind=hg_snapshot_record_class(key,n,value,m,cluster);
         if(kind<0){rc=kind;break;}if(!kind)continue;
+        if(graph_only && n==7 && !memcmp(key,"\0HGTX\1\2",7) && m==56)memcpy(b+32,value+8,16);
+        if(graph_only && (!has_fs || !((n>=5 && !memcmp(key,"\0HGFS",5)) ||
+           (n==33 && !memcmp(key,"\0HGTX\1\4\0\30HGAC",13)))))continue;
         if(++count>HG_SNAPSHOT_MAX_RECORDS || n+m+8>HG_SNAPSHOT_MAX_BYTES-32-used){rc=-E2BIG;break;}
         size_t need=used+8+n+m+32;
         if(need>capacity) {
@@ -103,10 +126,34 @@ int hg_snapshot_export(uint64_t cluster,const uint8_t group[32],struct hg_meta_p
     }
     char *error=NULL;rocksdb_iter_get_error(it,&error);if(error){rocksdb_free(error);rc=-EIO;}
     rocksdb_iter_destroy(it);rocksdb_readoptions_destroy(ro);rocksdb_release_snapshot(db,snapshot);
-    if(!rc) {
-        memcpy(b,"HGRS\0\1\0\0",8);put(b+8,cluster,8);put(b+16,checkpoint.term,8);put(b+24,checkpoint.index,8);
-        put(b+48,count,4);put(b+52,used-HG_SNAPSHOT_HEADER,4);memcpy(b+56,group,32);rc=sha(b,used,b+used);
+    if(rc){free(b);return rc;}*out=b;*length=used;*records=count;return 0;
+}
+int hg_snapshot_validate_store(uint64_t cluster)
+{
+    uint8_t *b=NULL;size_t used=0,count=0;
+    int rc=capture(cluster,true,&b,&used,&count);if(rc)return rc;
+    struct hg_snapshot_record *rows=calloc(count?count:1,sizeof(*rows));
+    if(!rows){free(b);return -ENOMEM;}
+    size_t pos=HG_SNAPSHOT_HEADER;
+    for(size_t i=0;i<count;++i) {
+        size_t kn=get(b+pos,4),vn=get(b+pos+4,4);pos+=8;
+        rows[i]=(struct hg_snapshot_record){b+pos,b+pos+kn,kn,vn};pos+=kn+vn;
     }
+    struct hg_meta_position metadata={get(b+32,8),get(b+40,8)};
+    struct hg_fs_graph_info graph={0};
+    rc=hg_fs_graph_validate(rows,count,cluster,&graph);
+    if(!rc && graph.initialized && !metadata.index)rc=-EUCLEAN;
+    free(rows);free(b);return rc;
+}
+int hg_snapshot_export(uint64_t cluster,const uint8_t group[32],struct hg_meta_position checkpoint,uint8_t **out,size_t *length)
+{
+    if(!out || !length || !group || !cluster)return -EINVAL;
+    *out=NULL;*length=0;uint8_t *b=NULL;size_t used=0,count=0;
+    int rc=capture(cluster,false,&b,&used,&count);if(rc)return rc;
+    /* V2 is a capability marker: old snapshot decoders reject even an empty
+     * graph written by this implementation. V1 remains read-only compatible. */
+    memcpy(b,"HGRS\0\2\0\0",8);put(b+8,cluster,8);put(b+16,checkpoint.term,8);put(b+24,checkpoint.index,8);
+    put(b+48,count,4);put(b+52,used-HG_SNAPSHOT_HEADER,4);memcpy(b+56,group,32);rc=sha(b,used,b+used);
     struct hg_snapshot_view view={0};
     if(!rc)rc=hg_snapshot_decode(b,used+32,cluster,group,&view);
     hg_snapshot_view_close(&view);
@@ -152,13 +199,20 @@ int hg_snapshot_install(const struct hg_snapshot_view *v)
     if(!v || !v->records || v->count<2 || v->count>HG_SNAPSHOT_MAX_RECORDS ||
        !v->checkpoint.term || !v->checkpoint.index || v->metadata.index>v->checkpoint.index ||
        v->metadata.term>v->checkpoint.term)return -EINVAL;
+    size_t total=HG_SNAPSHOT_HEADER+32;
     for(size_t i=0;i<v->count;++i) {
         const struct hg_snapshot_record *r=&v->records[i];
+        if(r->key_length>HG_META_MAX_KEY || r->length>HG_META_MAX_VALUE ||
+           r->key_length+r->length+8>HG_SNAPSHOT_MAX_BYTES-total)return -E2BIG;
+        total+=r->key_length+r->length+8;
         if(hg_snapshot_record_class(r->key,r->key_length,r->value,r->length,v->cluster)!=1 ||
            (i && order(v->records[i-1].key,v->records[i-1].key_length,r->key,r->key_length)>=0))return -EBADMSG;
     }
     if(hg_kv_metadata_owned())return -EDEADLK;
     int validation=hg_meta_snapshot_controls(v->records,v->count,v->metadata);if(validation)return validation;
+    struct hg_fs_graph_info graph={0};
+    validation=hg_fs_graph_validate(v->records,v->count,v->cluster,&graph);if(validation)return validation;
+    if(graph.initialized && !v->metadata.index)return -EUCLEAN;
     rocksdb_t *db=hg_kv_metadata_lock();int rc=!db?-ENODEV:hg_kv_metadata_state()!=HG_KV_META_READY?-EUCLEAN:0;
     rocksdb_writebatch_t *batch=rocksdb_writebatch_create();rocksdb_readoptions_t *ro=rocksdb_readoptions_create();
     if(!batch || !ro){if(batch)rocksdb_writebatch_destroy(batch);if(ro)rocksdb_readoptions_destroy(ro);hg_kv_metadata_unlock();return -ENOMEM;}

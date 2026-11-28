@@ -32,7 +32,7 @@ static struct {
     struct hg_raft_member_config members[HG_CONFIG_MAX_MEMBERS];size_t member_count;
     char address[HG_CONFIG_ADDRESS_SIZE],data_dir[HG_CONFIG_PATH_SIZE];
     uint32_t request_timeout;
-    bool running,stopping,startup_pending,ready;
+    bool running,stopping,startup_pending,ready,recovery_graph_verified;
     bool raft_initialized,uv_initialized,transport_initialized,timer_initialized;
     struct job *active;
     uint64_t failures,failed_index,failed_term;
@@ -291,6 +291,11 @@ static void publish(void)
     const char *address=NULL;raft_id id=0;raft_leader(&c.raft,&id,&address);s.leader_id=id;
     c.ready=recovered() && (leader ? c.leader_ready_term==c.raft.current_term :
         raft_state(&c.raft)==RAFT_FOLLOWER && id!=0);
+    if(c.ready && !c.recovery_graph_verified) {
+        int rc=hg_snapshot_validate_store(c.cluster);
+        if(rc)fatal("recovered authoritative metadata graph",rc,c.raft.last_applied);
+        c.recovery_graph_verified=true;
+    }
     s.ready=c.ready;
     if(address)snprintf(s.leader_address,sizeof(s.leader_address),"%s",address);
     for(size_t i=0;i<c.member_count;++i)s.voters+=c.members[i].voter;
@@ -426,6 +431,8 @@ int hg_consensus_start(const struct hg_runtime_config *cfg,const struct hg_clust
     rc=cfg->initialize?hg_kv_init(cfg->kv_dir):hg_kv_open_existing(cfg->kv_dir);
     if(!rc)rc=cfg->initialize?hg_meta_store_initialize():hg_meta_store_open();
     if(!rc)rc=hg_meta_store_validate_counters(cfg->cluster_id);
+    if(!rc)rc=hg_snapshot_validate_store(cfg->cluster_id);
+    if(rc)fprintf(stderr,"hive_guard: authoritative metadata structure/graph validation refused (%d); no namespace repair performed\n",rc);
     if(rc)return rc;
     if(cfg->initialize && bootstrap && (rc=hg_cluster_install_genesis(cfg,bootstrap)))return rc;
     if((rc=uv_loop_init(&c.loop)))return rc;

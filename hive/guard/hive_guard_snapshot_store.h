@@ -18,6 +18,11 @@ int hg_snapshot_record_class(const void *key,size_t key_length,const void *value
  * index. Keep the input alive and immutable until installation/validation ends. */
 int hg_snapshot_decode(const void *bytes,size_t length,uint64_t cluster,const uint8_t group[32],struct hg_snapshot_view *out);
 void hg_snapshot_view_close(struct hg_snapshot_view *view);
+/* Validate a consistent complete local state at startup/recovery boundaries.
+ * Does not restore/repair anything. Requires store_open/install control-chain
+ * validation; captures HGFS and allocation authorities at one sequence. Valid
+ * no-HGFS Stage 0 history may exceed checkpoint limits without blocking reopen. */
+int hg_snapshot_validate_store(uint64_t cluster);
 int hg_snapshot_export(uint64_t cluster,const uint8_t group[32],struct hg_meta_position checkpoint,uint8_t **bytes,size_t *length);
 /* Verify a checkpoint's prefix against a later local state before skipping restore. */
 int hg_snapshot_store_matches(const struct hg_snapshot_view *view,bool prefix_only);

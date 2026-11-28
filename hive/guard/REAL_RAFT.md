@@ -1,5 +1,11 @@
 # Single-node development Raft (Stage 0 Commits 4–5)
 
+Current S1-2B compatibility is **HGRP v5 / HGRS v2**; old HGRS v1 is read-only
+compatible without HGFS. Earlier version numbers below describe the original Stage 0
+implementation. See [FILESYSTEM_GRAPH_VALIDATION.md](FILESYSTEM_GRAPH_VALIDATION.md)
+for the coordinated upgrade, graph validation and downgrade boundary. No namespace
+writer or production mode is enabled.
+
 Development mode is a supported topology of the real persistence stack. It runs
 C libraft **0.22.1** with its libuv TCP transport and durable logs, and the existing
 RocksDB handle with the Commit 3 metadata transaction engine. There is no simulated

@@ -1,4 +1,4 @@
-/* Actual existing snapshot classifier must reject every new codec family.
+/* Actual existing snapshot classifier classifies supported codec families structurally; no writer enabled.
  * No database is opened and no record is installed. */
 #include "hive_guard_fs_codec.h"
 #include "hive_guard_snapshot_store.h"
@@ -19,8 +19,10 @@ int main(void)
         uint8_t key[HG_FS_MAX_KEY],value[HG_FS_MAX_VALUE];
         size_t kn=unhex(golden_keys[i],key),vn=unhex(golden_values[i],value);
         struct hg_fs_record out;assert(!hg_fs_record_decode(key,kn,value,vn,&out));
-        assert(hg_snapshot_record_class(key,kn,value,vn,1)==-EOPNOTSUPP);
+        uint64_t cluster=out.kind==HG_FS_ANCHOR?out.u.anchor.cluster_id:1;
+        assert(hg_snapshot_record_class(key,kn,value,vn,cluster)==1);
+        if(out.kind==HG_FS_ANCHOR)assert(hg_snapshot_record_class(key,kn,value,vn,cluster+1)==-EXDEV);
     }
-    puts("PASS all five foundational codec families remain rejected by the actual managed snapshot classifier; no store opened");
+    puts("PASS all five foundational codec families structurally classified; no store opened or writer activated");
     return 0;
 }

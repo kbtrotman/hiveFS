@@ -1,5 +1,11 @@
 # Multi-node cluster-test mode (Stage 0 Commits 5–8)
 
+Current S1-2B compatibility is **HGRP v5 / HGRS v2**; old HGRS v1 is read-only
+compatible without HGFS. Earlier version numbers below describe the original Stage 0
+implementation. See [FILESYSTEM_GRAPH_VALIDATION.md](FILESYSTEM_GRAPH_VALIDATION.md)
+for the coordinated upgrade, graph validation and downgrade boundary. No namespace
+writer or production mode is enabled.
+
 Cluster-test and single-node development use the same installed C libraft 0.22.1
 adapter, HGRC codec, deterministic FSM, RocksDB transaction engine, idempotency
 records, and fail-stop recovery. Cluster-test enables explicit multi-member topology;

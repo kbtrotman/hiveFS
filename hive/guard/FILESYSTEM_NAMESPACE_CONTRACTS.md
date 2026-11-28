@@ -295,3 +295,12 @@ Authentication of a transport peer does not authorize every inode operation. Nam
 ACL checks and policy revision preconditions must be part of the same deterministic
 transaction; do not perform SQL/network/time-dependent checks during replica replay.
 No production or mounted multi-client write activation follows from S1-1 or Stage 1.
+
+## S1-2B validation boundary
+
+[FILESYSTEM_GRAPH_VALIDATION.md](FILESYSTEM_GRAPH_VALIDATION.md) implements complete-state
+validation of the approved foundational graph. Same-origin ordinary relationships,
+root exceptions, alias equality and internal relationship counts are checked; foreign
+attachments and zero-link retained objects explicitly refuse. This restriction does
+not narrow the composite schema or decide deferred POSIX nlink, quota, lifetime or
+view policies. No mutation, lookup API, junction or bootstrap is implemented.

@@ -1,10 +1,11 @@
 # S1-2A portable identity and foundational record codecs
 
-Scope: standalone codecs and approved architectural amendments, based on accepted
-S1-1 `28b34664`. **No persistent namespace writer, RPC, mutation opcode or managed
-checkpoint adoption is enabled.** This new format has not been written into managed
-stores. S1-2B must separately integrate compatibility, graph validation and recovery
-before any authoritative writer is authorized. Existing Stage 0 formats are unchanged.
+Scope: standalone codecs introduced by accepted S1-2A `f58e012b`, based on S1-1
+`28b34664`. **No persistent namespace writer, RPC or mutation opcode is enabled.**
+S1-2B integrates these unchanged bytes with graph/checkpoint/recovery validation in
+[FILESYSTEM_GRAPH_VALIDATION.md](FILESYSTEM_GRAPH_VALIDATION.md). Managed records
+are exercised only as isolated test fixtures; no owner dataset is adopted. Existing
+Stage 0 record schemas are unchanged; checkpoint/peer compatibility advances explicitly.
 
 Implementation: [hive_guard_fs_codec.h](hive_guard_fs_codec.h) and
 [hive_guard_fs_codec.c](hive_guard_fs_codec.c). These decoded C structs are not a
@@ -35,7 +36,7 @@ external authorization, view/export and object ownership checks remain future ga
 | Key/name rules | hg_fs_name_validate, key_validate/encode/decode, prefix_encode | KV lookup/scan, enumeration cursors, namespace mutations |
 | Logical volume/root/anchor | Portable root and generation descriptors | Bootstrap, physical assignments, policy engine, administration/retirement |
 | Inode/ordinary relationships | record_validate/encode/decode; independent parent/child origins and reverse alias representation | Graph reads, alias count updates, content/version publication, junction creation |
-| Recovery/adoption | Test proves actual existing classifier rejects new families | S1-2B classifier/graph/startup/replay/peer capability integration |
+| Recovery/adoption | Shared record codec reused by S1-2B classifier and graph validator | Checkpoint/recovery orchestration and future operation-specific transaction checks |
 
 Future junctions may target any eligible global directory composite, including another
 volume's root. OID/key representation already accommodates those targets. No junction
@@ -70,8 +71,8 @@ All keys start with this exact 7-byte header:
 | 6 | kind u8: 1 volume, 2 inode, 3 dentry, 4 ordinary alias, 5 namespace anchor |
 
 These keys are distinct from NUL-HGTX, gs and all legacy ASCII families. Unknown
-magic/schema/kind is rejected, without legacy fallback. No family is registered for
-managed adoption by this task.
+magic/schema/kind is rejected, without legacy fallback. S1-2B adopts these five
+families for validated checkpoints/recovery only; no legacy adoption or writer.
 
 | Kind | Bytes after header | Complete length |
 | --- | --- | --- |
@@ -121,7 +122,7 @@ owner or retirement fields are assigned.
 
 ANCHOR payload: cluster_id:u64, root OID, metadata_generation:u64.
 Require nonzero cluster/generation and valid root with inode 11. Cluster must match
-the key. Actual configured-cluster binding and volume/root existence are S1-2B checks.
+the key. Configured-cluster binding and volume/root existence are enforced by S1-2B checks.
 No extra root identity is created: the referenced object is an ordinary INODE directory.
 
 ### Foundational inode (116 bytes regular; 132 bytes directory)
@@ -216,13 +217,14 @@ object type or nonempty content; EBADMSG malformed bytes/reserved fields/name/le
 or key/value mismatch; EFAULT indicates an internal encoder size-invariant failure.
 All nonzero results are failures; no fallback to native layouts.
 
-Future operations reuse these validators/codecs, existing hg_meta_txn and
-hg_allocation_reserve, with actual Raft positions and idempotency. This module has no
-commit method. No new HGRC opcode/HGRP version, Stage 0 record, counter policy, snapshot
-limit or receipt retention changes. The actual snapshot-classifier fence test encodes
-all five families and verifies EOPNOTSUPP without opening or installing any store.
-S1-2B must separately review graph validation, prefix/record integrity, configured
-scope, checkpoint adoption, replay and peer capabilities before authoritative writes.
+Future operations reuse these validators/codecs and the existing transaction/allocation
+engine after a reviewed typed HGFS staging interface; the generic transaction API still
+rejects NUL-prefixed application keys. This module has no commit method. S1-2B adds
+classification and complete graph/recovery validation, documented in
+[FILESYSTEM_GRAPH_VALIDATION.md](FILESYSTEM_GRAPH_VALIDATION.md). The classifier test
+now checks all five families and anchor cluster mismatch without opening a store.
+S1-2A bytes, HGRC commands, old record/counter schemas, limits and retention are unchanged;
+S1-2B compatibility is HGRP v5 / HGRS v2. No namespace writer/RPC is activated.
 
 ## Verification entry points
 

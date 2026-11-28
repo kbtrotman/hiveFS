@@ -1,4 +1,4 @@
-# Raft metadata checkpoints (Stage 0 Commit 7)
+# Raft metadata checkpoints (Stage 0 Commit 7, extended in S1-2B)
 
 ## Existing snapshot audit and reuse decisions (before implementation)
 
@@ -25,6 +25,7 @@ initialization code remains where it is, extended only for snapshot-aware recove
 | --- | --- | --- |
 | NUL HGTX, version 1 | Manifest, actual metadata applied position, requests/results, transactional counters, receipts | Replicated; validate exact subtype/shape/relationships; retain all history |
 | gs, BE schema 1 | Guard-admin settings | Replicated; exact key/cluster/name and HGSV value validation |
+| NUL HGFS, schema 1 | Logical volume, inode, dentry, reverse ordinary alias, namespace anchor | Replicated in HGRS v2; shared record decoding and complete graph/allocation validation; no writers |
 | ed | Physical fragment bytes, native u64 handle | Node-local; exclude only exact 10-byte keys |
 | ea | Physical allocation high-water, LE u32 node ID/value | Node-local; exclude only exact 6-byte keys and 4-byte values |
 | sb, vr, de, in | Legacy native immutable metadata objects | Unadopted authoritative intent; fail checkpoint rather than silently include/discard |
@@ -56,7 +57,7 @@ The HGRS format is independent of C structures. All integers are big-endian:
 | Offset | Field |
 | --- | --- |
 | 0 | magic HGRS (4 bytes) |
-| 4 | schema u16=1, reserved u16=0 |
+| 4 | schema u16=2, reserved u16=0 |
 | 8 | cluster ID u64 |
 | 16 | actual Raft checkpoint term u64 |
 | 24 | actual Raft checkpoint index u64 |
@@ -77,7 +78,11 @@ bounds. Settings validate exact gs/HGSV schema, cluster, key and value constrain
 Unknown versions/prefixes, extra bytes, truncation, invalid counts/lengths, malformed
 controls and integrity/cluster/group mismatches reject. SHA-256 is integrity checking,
 not authentication; provisioned cluster-test networks and the existing peer binding
-remain required. No inode/CAS identity is derived from this digest.
+remain required. No inode/CAS identity is derived from this digest. The complete HGFS graph is
+validated after transaction controls, before export acceptance or installation. Any
+HGFS requires a unique configured-cluster anchor, logical volumes/roots, matching
+ordinary edges/aliases/counts and allocation coverage. A no-HGFS Stage 0 state is
+explicitly uninitialized, not a missing root to fabricate.
 
 The Raft checkpoint index can follow the last metadata command because configuration
 and barriers occupy real log positions. Both positions are explicit: metadata applied
@@ -120,7 +125,8 @@ physical fragment, node-local counter, WBL/MCL, credential or failure diagnostic
 An uncertain RocksDB error marks the engine uncertain and immediately exits 74; never
 acknowledge application. The already persisted Raft snapshot remains recoverable.
 
-Startup first verifies existing bindings and the complete RocksDB control chain,
+Startup first verifies existing bindings, the complete RocksDB control chain and
+consistent local filesystem graph/allocation state before starting Raft,
 then validates the checkpoint, membership and retained log. If RocksDB is ahead of
 the checkpoint, validate its prefix against the checkpoint and each newer applied
 command against retained receipts; never roll it back. If it is behind (e.g. killed
@@ -141,8 +147,12 @@ Tests exercise the guards under actual repeated snapshot transfer and sanitizers
 
 ## Compatibility, retention and operator procedure
 
-Cluster peers now require **HGRP v4** for Commit 8 allocation support. Older peers cannot apply all commands and
-must not join a compacting group. Stop/upgrade all members together and restart with
+Cluster peers now require **HGRP v5** for graph-aware checkpoint/recovery validation.
+New HGRS v2 uses the unchanged v1 header/record layout and limits; old v1 is accepted
+only without HGFS. Old snapshot decoders explicitly reject v2 even without filesystem
+records. Stage 0 v4 peers cannot participate with v5. See
+[FILESYSTEM_GRAPH_VALIDATION.md](FILESYSTEM_GRAPH_VALIDATION.md) for invariants and
+downgrade restrictions. Stop/upgrade all members together and restart with
 the same stores, identities and manifest, without --initialize or --prepare-cluster.
 Existing full-history stores use unchanged keys, values, command/control schemas and
 bindings. There is no legacy database adoption or automatic schema migration. Once
@@ -175,6 +185,8 @@ turn libraft's existing transport into a hardened streaming service for hostile 
 ## Verification commands
 
 ```sh
+make -C hive/guard test-fs-graph test-fs-recovery
+SANITIZE=1 make -C hive/guard test-fs-graph test-fs-recovery
 make -C hive/guard test-snapshots
 SANITIZE=1 bash hive/guard/tests/run_snapshot_tests.sh
 make -C hive/guard test-config test-raft-codec test-metadata-txn

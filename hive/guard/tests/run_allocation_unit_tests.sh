@@ -6,7 +6,7 @@ trap 'rm -rf "$build"' EXIT
 read -r -a mysql_flags <<< "$(mysql_config --cflags)"
 flags=(-std=gnu11 -g -O1 -Wall -Wextra -Werror -ffunction-sections -fdata-sections "${mysql_flags[@]}")
 if [[ ${SANITIZE:-0} == 1 ]]; then flags+=(-O0 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-pie -no-pie); fi
-gcc "${flags[@]}" "$guard_dir"/hive_guard_{kv,txn,allocation,snapshot_store,raft}.c "$guard_dir/tests/test_allocation.c" \
+gcc "${flags[@]}" "$guard_dir"/hive_guard_{kv,txn,allocation,snapshot_store,fs_codec,fs_graph,raft}.c "$guard_dir/tests/test_allocation.c" \
     -Wl,--gc-sections -lrocksdb -lcrypto -lpthread -o "$build/unit"
 "$build/unit" "$build"
 for mode in development cluster-test production; do

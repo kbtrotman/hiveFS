@@ -241,3 +241,12 @@ chosen superblock; multiple mount/view contexts require explicit VFS handling.
 Versioned IPC must carry origin separately from access/view context. The current
 5496-byte native inode message cannot fit a 5120-byte kernel frame. None of this client
 translation, local-cache conversion or VFS behavior is changed here.
+
+## S1-2B implemented complete-state subset
+
+The S1-2A wire model is unchanged. [FILESYSTEM_GRAPH_VALIDATION.md](FILESYSTEM_GRAPH_VALIDATION.md)
+defines the implemented record/graph/allocation invariants, initial same-origin and
+positive-link boundary, uninitialized versus incomplete namespace distinction, recovery
+boundaries and HGRP v5/HGRS v2 compatibility. No operation-specific transaction or
+namespace writer is activated. Generic metadata transactions still refuse NUL-prefixed
+application keys; typed HGFS staging is a separately reviewed S1-3A dependency.

@@ -1,7 +1,7 @@
 # Stage 1 roadmap after S1-1 architectural review
 
-S1-1 commit `28b34664` is accepted. **S1-2A amendments and foundational portable
-codecs only are authorized.** S1-2B and later steps require explicit approval. No
+S1-1 `28b34664` and S1-2A `f58e012b` are accepted. **S1-2B checkpoint/graph/recovery
+integration only is authorized.** S1-3A and later steps require explicit approval. No
 authoritative namespace writer, RPC, migration or client change is activated. The accepted
 Stage 0 base is `939e965b`; production remains disabled. Existing source safeguards
 and [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md) remain in force.
@@ -98,10 +98,9 @@ commit-count commitment or authorization to implement them together.
   separate bounded recovery protocols, not a split advertised atomic operation.
 
 S1-2A implements only the approved bounded codec subset described in
-[FILESYSTEM_CODEC_FORMAT.md](FILESYSTEM_CODEC_FORMAT.md). The next review gate is
-S1-2B checkpoint/recovery/graph validation; do not begin it without explicit approval.
-No new families are adopted by managed stores until that later work and compatibility
-review are complete.
+[FILESYSTEM_CODEC_FORMAT.md](FILESYSTEM_CODEC_FORMAT.md). S1-2B now integrates
+checkpoint/recovery/graph validation with an explicit compatibility gate. The next
+review boundary is S1-3A; no namespace commands or writers are enabled by S1-2B.
 
 ## Source responsibilities and common gates
 
@@ -117,3 +116,14 @@ cycles, cross-volume permissions/accounting, malformed records, interruption at 
 durability boundary, replay, checkpoints, old-schema refusal and explicit unsupported
 operations. Documentation review is not a claim that those future tests exist/pass.
 Production remains blocked after Stage 1 unless separately qualified and authorized.
+
+## S1-2B review boundary
+
+See [S1_2B_RESULTS.md](S1_2B_RESULTS.md) and
+[FILESYSTEM_GRAPH_VALIDATION.md](FILESYSTEM_GRAPH_VALIDATION.md). The initial managed
+graph accepts same-origin ordinary edges, complete roots/anchor and positive-link
+ordinary objects with exact internal relationship counts. Zero-link retention,
+foreign attachments, junctions and POSIX directory nlink remain deferred. No volume,
+root, inode or namespace command is enabled. S1-3A must add reviewed typed staging
+(the generic transaction NUL-key fence remains intact), atomic bootstrap/ownership
+semantics and command/result/compatibility tests. Do not start S1-3A without approval.

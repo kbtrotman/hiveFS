@@ -144,3 +144,10 @@ test-stage0:
 .PHONY: test-fs-codec
 test-fs-codec:
 	bash tests/run_fs_codec_tests.sh
+
+.PHONY: test-fs-graph test-fs-recovery
+test-fs-graph:
+	bash tests/run_fs_graph_tests.sh
+
+test-fs-recovery: $(MAIN)
+	bash tests/run_fs_recovery_tests.sh
