@@ -3,6 +3,7 @@
 #include "hive_guard_consensus.h"
 #include "hive_guard_metadata.h"
 #include "hive_guard_fs_volume.h"
+#include "hive_guard_fs_create.h"
 #include "hive_guard_fs_read_control.h"
 #include "hive_guard_kv.h"
 #include "../common/hive_common_config.h"
@@ -78,24 +79,60 @@ static int number(const struct hive_config_value *root,const char *key,uint64_t 
     if(errno || *end || x>maximum)return -EINVAL;
     *out=x;return 0;
 }
+static int attributes(const struct hive_config_value *root,uint32_t default_mode,
+    uint32_t *out_mode,uint32_t *out_uid,uint32_t *out_gid,struct hg_fs_time *out_time)
+{
+    const struct hive_config_value *seconds=hive_config_get(root,"created_seconds"),*ns=hive_config_get(root,"created_nanoseconds");
+    if(!seconds || !ns || seconds->type!=HIVE_CONFIG_NUMBER ||
+       !seconds->text || !*seconds->text)return -EINVAL;
+    const char *digits=seconds->text+(*seconds->text=='-');
+    if(!*digits || strspn(digits,"0123456789")!=strlen(digits))return -EINVAL;
+    errno=0;char *end;long long sec=strtoll(seconds->text,&end,10);if(errno || *end)return -EINVAL;
+    uint64_t mode,uid,gid,nanos;
+    if(number(root,"mode",07777,default_mode,&mode) || number(root,"uid",UINT32_MAX,0,&uid) ||
+       number(root,"gid",UINT32_MAX,0,&gid) || number(root,"created_nanoseconds",999999999,0,&nanos))return -EINVAL;
+    *out_mode=mode;*out_uid=uid;*out_gid=gid;*out_time=(struct hg_fs_time){sec,nanos};return 0;
+}
 static int volume_request(const struct hg_runtime_config *cfg,const struct hive_config_value *root,bool bootstrap,struct RaftCmd *cmd)
 {
     const char *const allowed[]={"op","request_id","mode","uid","gid","created_seconds","created_nanoseconds"};
     if(cfg->mode!=HG_MODE_DEVELOPMENT && cfg->mode!=HG_MODE_CLUSTER_TEST)return -EOPNOTSUPP;
     if(!fields(root,allowed,7))return -EINVAL;
     const char *id=string(root,"request_id");
-    const struct hive_config_value *seconds=hive_config_get(root,"created_seconds"),*ns=hive_config_get(root,"created_nanoseconds");
-    if(!id || !*id || strlen(id)>128 || !seconds || !ns || seconds->type!=HIVE_CONFIG_NUMBER ||
-       !seconds->text || !*seconds->text)return -EINVAL;
-    const char *digits=seconds->text+(*seconds->text=='-');
-    if(!*digits || strspn(digits,"0123456789")!=strlen(digits))return -EINVAL;
-    errno=0;char *end;long long sec=strtoll(seconds->text,&end,10);if(errno || *end)return -EINVAL;
-    uint64_t mode,uid,gid,nanos;
-    if(number(root,"mode",07777,0755,&mode) || number(root,"uid",UINT32_MAX,0,&uid) ||
-       number(root,"gid",UINT32_MAX,0,&gid) || number(root,"created_nanoseconds",999999999,0,&nanos))return -EINVAL;
+    if(!id || !*id || strlen(id)>128)return -EINVAL;
+    uint32_t mode,uid,gid;struct hg_fs_time created;
+    if(attributes(root,0755,&mode,&uid,&gid,&created))return -EINVAL;
     cmd->op_type=bootstrap?HG_OP_FS_BOOTSTRAP:HG_OP_FS_CREATE_VOLUME;
     struct RaftFsVolumeTxn *t=&cmd->u.fs_volume;t->request_length=strlen(id);memcpy(t->request,id,t->request_length);
-    t->cluster_id=cfg->cluster_id;t->mode=mode;t->uid=uid;t->gid=gid;t->created=(struct hg_fs_time){sec,nanos};
+    t->cluster_id=cfg->cluster_id;t->mode=mode;t->uid=uid;t->gid=gid;t->created=created;
+    return hg_mutation_valid(cmd,cfg->cluster_id)?0:-EINVAL;
+}
+static int object_request(const struct hg_runtime_config *cfg,const struct hive_config_value *root,struct RaftCmd *cmd)
+{
+    const char *const allowed[]={"op","request_id","parent_origin_volume_id","parent_inode_id","name_hex","type",
+        "mode","uid","gid","created_seconds","created_nanoseconds","expected_parent_generation"};
+    if(cfg->mode!=HG_MODE_DEVELOPMENT && cfg->mode!=HG_MODE_CLUSTER_TEST)return -EOPNOTSUPP;
+    if(!fields(root,allowed,12))return -EINVAL;
+    const char *id=string(root,"request_id"),*type=string(root,"type"),*name=string(root,"name_hex");
+    if(!id || !*id || strlen(id)>128 || !type || !name || !*name || strlen(name)%2 || strlen(name)>2*HG_FS_NAME_MAX)return -EINVAL;
+    cmd->op_type=HG_OP_FS_CREATE_OBJECT;struct RaftFsCreateTxn *t=&cmd->u.fs_create;
+    if(!strcmp(type,"file"))t->type=HG_FS_REGULAR;
+    else if(!strcmp(type,"directory"))t->type=HG_FS_DIRECTORY;
+    else return -EOPNOTSUPP;
+    if(number(root,"parent_origin_volume_id",UINT64_MAX,0,&t->parent.origin_volume_id) ||
+       number(root,"parent_inode_id",UINT64_MAX,0,&t->parent.inode_id))return -EINVAL;
+    t->name.length=strlen(name)/2;
+    for(unsigned i=0;i<t->name.length;++i) {
+        char pair[3]={name[2*i],name[2*i+1],0};
+        if(strspn(pair,"0123456789abcdefABCDEF")!=2)return -EINVAL;
+        t->name.bytes[i]=strtoul(pair,NULL,16);
+    }
+    if(hive_config_get(root,"expected_parent_generation")) {
+        t->has_expected_generation=1;
+        if(number(root,"expected_parent_generation",UINT64_MAX,0,&t->expected_generation) || !t->expected_generation)return -EINVAL;
+    }
+    if(attributes(root,t->type==HG_FS_REGULAR?0644:0755,&t->mode,&t->uid,&t->gid,&t->created))return -EINVAL;
+    t->cluster_id=cfg->cluster_id;t->request_length=strlen(id);memcpy(t->request,id,t->request_length);
     return hg_mutation_valid(cmd,cfg->cluster_id)?0:-EINVAL;
 }
 void hg_guard_control_request(const struct hg_runtime_config *cfg, const char *input, size_t length,
@@ -119,6 +156,21 @@ void hg_guard_control_request(const struct hg_runtime_config *cfg, const char *i
         if(!rc) {
             snprintf(response,4096,"{\"status\":0,\"checkpoint_requested\":true,\"index\":%"PRIu64"}",index);
             hive_config_free(root);return;
+        }
+    } else if(!rc && op && !strcmp(op,"fs_create")) {
+        struct RaftCmd cmd={0};rc=object_request(cfg,root,&cmd);
+        if(!rc) {
+            struct hg_meta_result result;rc=hg_consensus_submit(&cmd,&result,&index);
+            if(!rc) {
+                struct hg_fs_object_result created={0};if(!result.code)rc=hg_fs_object_result_decode(result.data,result.length,&created);
+                if(!rc) {
+                    snprintf(response,4096,"{\"status\":0,\"outcome\":%u,\"index\":%"PRIu64",\"original_index\":%"PRIu64
+                        ",\"replayed\":%s,\"oid\":{\"origin_volume_id\":%"PRIu64",\"inode_id\":%"PRIu64"},\"parent_generation\":%"PRIu64"}",
+                        result.code,index,result.original_position.index,result.replayed?"true":"false",
+                        created.oid.origin_volume_id,created.oid.inode_id,created.parent_generation);
+                    hive_config_free(root);return;
+                }
+            }
         }
     } else if(!rc && hg_fs_read_control_operation(op)) {
         rc=hg_fs_read_control_request(cfg,root,response);

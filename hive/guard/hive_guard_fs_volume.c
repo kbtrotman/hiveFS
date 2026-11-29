@@ -37,6 +37,8 @@ static int initialized(struct hg_meta_txn *tx,uint64_t cluster,bool bootstrap)
     if(bootstrap){rc=hg_meta_txn_set_result(tx,HG_FS_ALREADY_INITIALIZED,NULL,0);return rc?rc:1;}
     return 0;
 }
+int hg_fs_volume_require_initialized(struct hg_meta_txn *tx,uint64_t cluster)
+{return initialized(tx,cluster,false);}
 int hg_fs_volume_stage(const struct RaftCmd *cmd,struct hg_meta_txn *tx)
 {
     if(!cmd || (cmd->op_type!=HG_OP_FS_BOOTSTRAP && cmd->op_type!=HG_OP_FS_CREATE_VOLUME) ||

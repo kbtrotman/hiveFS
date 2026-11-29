@@ -44,3 +44,9 @@ for opcode,owner in [('FS_BOOTSTRAP','FILESYSTEM_BOOTSTRAP'),('FS_CREATE_VOLUME'
 assert 'return k[0] &&' in (root/'guard/hive_guard_txn.c').read_text()
 assert 'hg_meta_txn_fs_create' in (root/'guard/hive_guard_fs_volume.c').read_text()
 print('PASS typed filesystem bootstrap/volume classification and generic NUL-key guard preserved')
+
+assert 'HG_MUTATION(FS_CREATE_OBJECT, FILESYSTEM_CREATE, 1)' in policy
+assert 'FS_CREATE_OBJECT' in inventory
+assert 'hg_meta_txn_fs_create_child' in (root/'guard/hive_guard_fs_create.c').read_text()
+assert 'return k[0] &&' in (root/'guard/hive_guard_txn.c').read_text()
+print('PASS ordinary create classified, specialized child/parent staging and generic NUL-key fence retained')

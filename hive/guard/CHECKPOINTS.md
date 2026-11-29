@@ -1,5 +1,11 @@
 # Raft metadata checkpoints (Stage 0 Commit 7, extended in S1-2B)
 
+Current S1-4A: [FILESYSTEM_CREATION.md](FILESYSTEM_CREATION.md) enables private empty-file
+and ordinary-directory creation. HGRP v7 / HGRS v4 are current; supported old checkpoint
+reads remain. Historical versions below describe their stage. Production, unsupported
+mutations, client integration and migration remain disabled.
+
+
 Current S1-3A compatibility is **HGRP v6 / HGRS v3**. Explicit administrative
 bootstrap and independent volume/root creation use new HGRC opcodes 56/57; old
 v1/v2 checkpoint reads are supported under the contracts below. Earlier stage

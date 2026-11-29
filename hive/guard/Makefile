@@ -159,3 +159,7 @@ test-fs-volume: $(MAIN)
 .PHONY: test-fs-read
 test-fs-read: $(MAIN)
 	bash tests/run_fs_read_tests.sh
+
+.PHONY: test-fs-create
+test-fs-create: $(MAIN)
+	bash tests/run_fs_create_tests.sh

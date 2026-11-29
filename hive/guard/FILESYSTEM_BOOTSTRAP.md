@@ -1,5 +1,11 @@
 # Atomic logical volume and namespace bootstrap (S1-3A)
 
+Current S1-4A: [FILESYSTEM_CREATION.md](FILESYSTEM_CREATION.md) enables private empty-file
+and ordinary-directory creation. HGRP v7 / HGRS v4 are current; supported old checkpoint
+reads remain. Historical versions below describe their stage. Production, unsupported
+mutations, client integration and migration remain disabled.
+
+
 Only explicit namespace bootstrap and minimal independent volume/root creation are
 implemented. The storage-node real Raft FSM and existing atomic RocksDB transaction
 engine own these records. Hi-Command, VFS and legacy direct setters are unchanged.

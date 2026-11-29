@@ -320,3 +320,12 @@ object, volume, anchor, child and basic directory reads with one view per operat
 Generation/context-bound cursors require the future checked generation updates
 specified there. No ordinary namespace mutation, external filesystem API, physical
 lookup or production authorization is enabled. Accepted persistent bytes are unchanged.
+
+## S1-4A administrative creation subset
+
+[FILESYSTEM_CREATION.md](FILESYSTEM_CREATION.md) enables same-parent-origin empty file/
+directory creation including unattached roots, without path/physical attachment lookup.
+Initial alias/canonical-parent/relationship-generation and checked parent enumeration
+and subdirectory counts are atomic. Stored attrs imply no inherited setgid/umask/ACL
+or principal policy. Foreign relationships, later mutations, final nlink presentation
+and lifetime/content contracts remain separately gated.

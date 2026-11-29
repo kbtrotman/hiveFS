@@ -25,7 +25,7 @@ static void bad(const void *bytes, size_t length, int expected)
 
 static void roundtrips(bool vectors)
 {
-    assert(sizeof(sample_opcodes) == 38);
+    assert(sizeof(sample_opcodes) == 39);
     assert(HG_OP_DELETE_INODE == 9 && HG_OP_ATOMIC_RENAME == 52);
     for (size_t i = 0; i < sizeof(sample_opcodes); ++i) {
         uint8_t op = sample_opcodes[i];
@@ -51,7 +51,7 @@ static void roundtrips(bool vectors)
         }
         free(bytes); free(again);
     }
-    if (!vectors) puts("PASS all 38 opcodes: field-preserving round trips, deterministic bytes, every truncated prefix");
+    if (!vectors) puts("PASS all 39 opcodes: field-preserving round trips, deterministic bytes, every truncated prefix");
 }
 
 static void golden_and_boundaries(void)

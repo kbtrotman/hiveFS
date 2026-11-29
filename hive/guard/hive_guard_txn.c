@@ -1,5 +1,6 @@
 #include "hive_guard_txn.h"
 #include "hive_guard_fs_txn_internal.h"
+#include "hive_guard_fs_create.h"
 #include "hive_guard_txn_internal.h"
 #include "hive_guard_allocation.h"
 #include "hive_guard_kv_internal.h"
@@ -503,20 +504,23 @@ static int stage(struct hg_meta_txn *tx, const void *key, size_t klen,
     return 0;
 }
 
-static bool fs_root_key(const struct hg_fs_key *k)
-{
-    return k && (k->kind==HG_FS_VOLUME || k->kind==HG_FS_ANCHOR ||
-        (k->kind==HG_FS_INODE && k->u.inode.inode_id==HG_FS_ROOT_INODE));
-}
 int hg_meta_txn_fs_get(struct hg_meta_txn *tx,const struct hg_fs_key *key,struct hg_fs_record *out)
 {
     int rc=ready(tx);if(rc)return rc;
-    if(!out || !fs_root_key(key))return failure(tx,-EOPNOTSUPP);
+    if(!out || !key)return failure(tx,-EINVAL);
     uint8_t k[HG_FS_MAX_KEY],*value=NULL;size_t kn,n;
     rc=hg_fs_key_encode(key,k,sizeof(k),&kn);if(rc)return failure(tx,rc);
     rc=get(tx,k,kn,&value,&n);
     if(!rc)rc=hg_fs_record_decode(k,kn,value,n,out);
     free(value);return rc && rc!=-ENOENT?failure(tx,rc):rc;
+}
+static int fs_absent(struct hg_meta_txn *tx,const struct hg_fs_record *record)
+{
+    uint8_t key[HG_FS_MAX_KEY],value[HG_FS_MAX_VALUE],*prior=NULL;size_t kn,vn,n;
+    int rc=hg_fs_record_encode(record,key,sizeof(key),&kn,value,sizeof(value),&vn);if(rc)return failure(tx,rc);
+    rc=get(tx,key,kn,&prior,&n);free(prior);
+    if(!rc)return conflict(tx,HG_META_EXPECT_ABSENT);
+    return rc==-ENOENT?stage(tx,key,kn,value,vn,false):rc;
 }
 int hg_meta_txn_fs_create(struct hg_meta_txn *tx,const struct hg_fs_record *record)
 {
@@ -525,14 +529,45 @@ int hg_meta_txn_fs_create(struct hg_meta_txn *tx,const struct hg_fs_record *reco
        (record->kind!=HG_FS_INODE || record->u.inode.oid.inode_id!=HG_FS_ROOT_INODE)))return failure(tx,-EOPNOTSUPP);
     if((record->kind==HG_FS_VOLUME && record->u.volume.generation!=1) ||
        (record->kind==HG_FS_ANCHOR && record->u.anchor.generation!=1))return failure(tx,-EINVAL);
-    uint8_t k[HG_FS_MAX_KEY],v[HG_FS_MAX_VALUE],*prior=NULL;size_t kn,vn,n;
-    rc=hg_fs_record_encode(record,k,sizeof(k),&kn,v,sizeof(v),&vn);if(rc)return failure(tx,rc);
+    int validation=hg_fs_record_validate(record);if(validation)return failure(tx,validation);
     if(record->kind==HG_FS_INODE && (record->u.inode.type!=HG_FS_DIRECTORY ||
         record->u.inode.generation!=1 || record->u.inode.subdirectories))return failure(tx,-EINVAL);
-    rc=get(tx,k,kn,&prior,&n);free(prior);
-    if(!rc)return conflict(tx,HG_META_EXPECT_ABSENT);
-    if(rc!=-ENOENT)return rc;
-    return stage(tx,k,kn,v,vn,false);
+    return fs_absent(tx,record);
+}
+
+static bool fs_time_equal(struct hg_fs_time a,struct hg_fs_time b)
+{return a.seconds==b.seconds && a.nanoseconds==b.nanoseconds;}
+int hg_meta_txn_fs_create_child(struct hg_meta_txn *tx,const struct hg_fs_inode *parent,
+    const struct hg_fs_inode *child,const struct hg_fs_name *name,struct hg_fs_time created)
+{
+    int rc=ready(tx);if(rc)return rc;
+    if(!parent || !child || !name || parent->type!=HG_FS_DIRECTORY ||
+       child->oid.origin_volume_id!=parent->oid.origin_volume_id || child->oid.inode_id<=HG_FS_ROOT_INODE ||
+       child->generation!=1 || child->ordinary_links!=1 || child->subdirectories ||
+       !fs_time_equal(child->atime,created) || !fs_time_equal(child->mtime,created) || !fs_time_equal(child->ctime,created) ||
+       (child->type==HG_FS_DIRECTORY && !hg_fs_oid_equal(child->parent,parent->oid)))return failure(tx,-EINVAL);
+    if(parent->generation==UINT64_MAX || (child->type==HG_FS_DIRECTORY && parent->subdirectories==UINT64_MAX)) {
+        rc=hg_meta_txn_set_result(tx,parent->generation==UINT64_MAX?HG_FS_GENERATION_EXHAUSTED:HG_FS_SUBDIRECTORIES_EXHAUSTED,NULL,0);return rc?rc:1;
+    }
+    struct hg_fs_record previous={.kind=HG_FS_INODE,.u.inode=*parent};
+    uint8_t pk[HG_FS_MAX_KEY],pv[HG_FS_MAX_VALUE],*actual=NULL;size_t kn,vn,n;
+    rc=hg_fs_record_encode(&previous,pk,sizeof(pk),&kn,pv,sizeof(pv),&vn);if(rc)return failure(tx,rc);
+    rc=get(tx,pk,kn,&actual,&n);
+    if(rc && rc!=-ENOENT)return rc;
+    bool matches=!rc && n==vn && !memcmp(actual,pv,vn);free(actual);
+    if(!matches)return conflict(tx,HG_META_EXPECT_VALUE);
+    struct hg_fs_record records[]={
+        {.kind=HG_FS_INODE,.u.inode=*child},
+        {.kind=HG_FS_DENTRY,.u.entry={.parent=parent->oid,.child=child->oid,.child_type=child->type,.generation=1,.name=*name}},
+        {.kind=HG_FS_ALIAS,.u.entry={.parent=parent->oid,.child=child->oid,.child_type=child->type,.generation=1,.name=*name}}};
+    /* Validate all shapes before staging; later conflicts discard the whole batch. */
+    for(unsigned i=0;i<3;++i){rc=hg_fs_record_validate(&records[i]);if(rc)return failure(tx,rc);}
+    for(unsigned i=0;i<3;++i){rc=fs_absent(tx,&records[i]);if(rc)return rc;}
+    struct hg_fs_record updated=previous;updated.u.inode.generation++;
+    updated.u.inode.mtime=created;updated.u.inode.ctime=created;
+    if(child->type==HG_FS_DIRECTORY)updated.u.inode.subdirectories++;
+    rc=hg_fs_record_encode(&updated,pk,sizeof(pk),&kn,pv,sizeof(pv),&vn);if(rc)return failure(tx,rc);
+    return stage(tx,pk,kn,pv,vn,false);
 }
 
 int hg_meta_txn_put(struct hg_meta_txn *tx, const void *key, size_t klen, const void *value, size_t length)

@@ -311,6 +311,26 @@ static int payload(struct cursor *c, struct RaftCmd *cmd)
         if (!c->encode) j->raft_replay = (int32_t)replay;
         return 0;
     }
+    case HG_OP_FS_CREATE_OBJECT: {
+        struct RaftFsCreateTxn *t=&cmd->u.fs_create;uint64_t schema=c->encode?1:0,reserved=0;
+        TRY(integer(c,&schema,2));TRY(integer(c,&reserved,2));
+        if(schema!=1)return -EPROTONOSUPPORT;
+        if(reserved)return -EBADMSG;
+        U16(t->request_length);if(!t->request_length || t->request_length>sizeof(t->request))return -EINVAL;
+        TRY(blob(c,t->request,t->request_length));U64(t->cluster_id);U64(t->parent.origin_volume_id);U64(t->parent.inode_id);
+        U8(t->type);U8(t->has_expected_generation);U64(t->expected_generation);
+        U16(t->name.length);if(!t->name.length || t->name.length>HG_FS_NAME_MAX)return -EINVAL;
+        TRY(blob(c,t->name.bytes,t->name.length));U32(t->mode);U32(t->uid);U32(t->gid);
+        uint64_t seconds=c->encode?(uint64_t)t->created.seconds:0;TRY(integer(c,&seconds,8));
+        if(!c->encode)t->created.seconds=seconds<=INT64_MAX?(int64_t)seconds:-1-(int64_t)(UINT64_MAX-seconds);
+        U32(t->created.nanoseconds);
+        if(t->type!=HG_FS_REGULAR && t->type!=HG_FS_DIRECTORY)return -EOPNOTSUPP;
+        return t->cluster_id && t->parent.origin_volume_id && t->parent.inode_id>=HG_FS_ROOT_INODE &&
+            !memchr(t->name.bytes,0,t->name.length) && !memchr(t->name.bytes,'/',t->name.length) &&
+            !(t->name.bytes[0]=='.' && (t->name.length==1 || (t->name.length==2 && t->name.bytes[1]=='.'))) &&
+            t->has_expected_generation<=1 && (t->has_expected_generation?t->expected_generation!=0:t->expected_generation==0) &&
+            !(t->mode & ~07777u) && t->created.nanoseconds<1000000000u?0:-EINVAL;
+    }
     case HG_OP_FS_BOOTSTRAP: case HG_OP_FS_CREATE_VOLUME: {
         struct RaftFsVolumeTxn *t=&cmd->u.fs_volume;
         uint64_t schema=c->encode?1:0,reserved=0;

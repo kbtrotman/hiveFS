@@ -2,9 +2,10 @@
 
 Scope: standalone codecs introduced by accepted S1-2A `f58e012b`, based on S1-1
 `28b34664`. S1-3A now uses these unchanged codecs for narrowly authorized logical
-volume/root bootstrap and creation; ordinary namespace writers/RPCs remain disabled.
+volume/root bootstrap and creation; S1-4A also uses them for private empty-file and
+ordinary-directory creation. Other namespace writers and external RPCs remain disabled.
 S1-2B integrates these unchanged bytes with graph/checkpoint/recovery validation in
-[FILESYSTEM_GRAPH_VALIDATION.md](FILESYSTEM_GRAPH_VALIDATION.md). Managed records are now created only by the narrow S1-3A authoritative operations
+[FILESYSTEM_GRAPH_VALIDATION.md](FILESYSTEM_GRAPH_VALIDATION.md). Managed records are now created only by the narrow S1-3A/S1-4A authoritative operations
 and isolated tests; no legacy owner dataset is adopted. Existing
 Stage 0 record schemas are unchanged; checkpoint/peer compatibility advances explicitly.
 
@@ -250,3 +251,9 @@ parent/child prefix isolation, aliases, record/key disagreement and unsupported 
 These are codec/fence tests, not namespace creation or graph validation tests.
 Exact executed results, warnings and remaining limitations are in
 [S1_2A_RESULTS.md](S1_2A_RESULTS.md).
+
+## S1-4A unchanged record encoding
+
+[FILESYSTEM_CREATION.md](FILESYSTEM_CREATION.md) uses accepted empty-regular/directory
+records and relationship generation 1. Independent parent/child fields, HGFS/HGFR
+bytes and widths are unchanged; opcode-58/HGOR are separate operation encodings.

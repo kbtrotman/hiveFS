@@ -364,6 +364,11 @@ struct RaftFsVolumeTxn {
     uint16_t request_length;uint8_t request[128];uint64_t cluster_id;
     uint32_t mode,uid,gid;struct hg_fs_time created;
 };
+struct RaftFsCreateTxn {
+    uint16_t request_length;uint8_t request[128];uint64_t cluster_id;
+    struct hg_fs_oid parent;uint8_t type,has_expected_generation;uint64_t expected_generation;
+    struct hg_fs_name name;uint32_t mode,uid,gid;struct hg_fs_time created;
+};
 struct RaftCmd {
     uint8_t op_type;
     uint8_t reserved[3];
@@ -382,6 +387,7 @@ struct RaftCmd {
         struct RaftSettingsTxn settings_txn;
         struct RaftAllocationTxn allocation;
         struct RaftFsVolumeTxn fs_volume;
+        struct RaftFsCreateTxn fs_create;
         struct RaftClusterCert  cluster_cert;
         struct RaftClusterAudit cluster_audit;
         struct RaftJoinSec join_sec;

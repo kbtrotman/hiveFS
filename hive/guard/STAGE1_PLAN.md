@@ -1,10 +1,10 @@
 # Stage 1 roadmap after S1-1 architectural review
 
-S1-1 through S1-3A `c60d2d85` are accepted. **S1-5A authoritative typed reads only
-is authorized.** S1-4A and later mutations require explicit approval. The existing
-S1-3A administrative volume/root creation subset stays unchanged. No ordinary object
-writer, general filesystem RPC, migration or client change is activated. Production
-remains disabled; [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md) remains in force.
+S1-1 through S1-5A c6bd8af1 are accepted. **S1-4A only is authorized:** private
+empty-file and ordinary-directory creation. Volume/root creation and typed reads stay
+supported. Later mutations, general filesystem RPC, migration, client changes and
+production activation require separate approval.
+[PRODUCTION_READINESS.md](PRODUCTION_READINESS.md) remains in force.
 
 Review entry point: [S1_1_REVIEW.md](S1_1_REVIEW.md), with consolidated D01–D16
 approval decisions. Findings, proposals and unknown dataset facts are separated in
@@ -125,17 +125,26 @@ ordinary objects with exact internal relationship counts. Zero-link retention,
 foreign attachments, junctions and POSIX directory nlink remain deferred. S1-2B enabled no writer; the now-authorized S1-3A implements only typed logical
 volume/root creation, documented below. Generic NUL-key writes remain blocked.
 
-## S1-3A review boundary
+## Historical S1-3A review boundary
 
 [S1_3A_RESULTS.md](S1_3A_RESULTS.md) and [FILESYSTEM_BOOTSTRAP.md](FILESYSTEM_BOOTSTRAP.md)
 describe the explicit administrative creation subset and HGRP v6/HGRS v3 safeguards.
 This is not ordinary file/directory creation or advanced volume administration.
-Stop before S1-5A/S1-4A; neither planning nor this implementation authorizes them.
+That assignment stopped before S1-5A/S1-4A; their later explicit approvals are
+recorded in the following sections.
 
-## S1-5A stop boundary
+## Historical S1-5A stop boundary
 
 [S1_5A_RESULTS.md](S1_5A_RESULTS.md) and [FILESYSTEM_READS.md](FILESYSTEM_READS.md)
 describe implemented point reads, bounded basic enumeration, cursor/consistency and
-future generation obligations. S1-4A must separately approve ordinary create permissions,
-parent/name/generation/count updates and typed staging. No such writer is activated.
-Do not begin S1-4A without explicit authorization.
+future generation obligations. That assignment stopped before S1-4A. Its later explicit
+approval and bounded ordinary writer are documented below.
+
+## S1-4A stop boundary
+
+Accepted S1-5A c6bd8af1 is the base. [FILESYSTEM_CREATION.md](FILESYSTEM_CREATION.md) and
+[S1_4A_RESULTS.md](S1_4A_RESULTS.md) document private ordinary creation with unchanged
+record/graph/read/allocation contracts and HGRP v7/HGRS v4 capability guards. Stop for
+review. S1-4B type/attribute and S1-6A rename/link/count/cycle/overwrite contracts remain
+pending and unapproved. Add administrative-versus-client pagination and authoritative
+per-read-barrier scalability to the existing capacity/authorization/content backlog.

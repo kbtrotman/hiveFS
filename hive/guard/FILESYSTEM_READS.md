@@ -1,10 +1,11 @@
 # Authoritative filesystem metadata reads (S1-5A)
 
-Only typed metadata reads are added. The accepted HGFS/HGFR/OID encodings, HGRP v6,
-HGRS v3, all 38 HGRC opcodes, allocation/control formats and existing checkpoint
-bounds are unchanged. No replicated read command, namespace mutation, SQL lookup,
-physical lookup, new database, global object registry or production service is added.
-S1-3A bootstrap/volume creation is unchanged; ordinary object creation remains disabled.
+These S1-5A read implementations and their resource/consistency contracts are unchanged.
+S1-4A now adds private ordinary creation, documented in
+[FILESYSTEM_CREATION.md](FILESYSTEM_CREATION.md), with HGRP v7/HGRS v4 safeguards.
+HGFS/HGFR/OID and allocation/control bytes remain unchanged; there are now 39 HGRC
+opcodes, with no replicated read opcode. Reads add no SQL/physical lookup, database,
+global object registry or production service. Bootstrap/volume creation is preserved.
 
 ## Private administrative request/response contract
 
@@ -210,3 +211,12 @@ is not authorized. They do not demonstrate ordinary namespace creation. Extended
 metadata enumeration is deferred. There is no junction/export/path/CAS/physical data
 traversal, external principal authorization, Hi-Command/VFS integration, garbage
 collection or production activation. Stop after S1-5A for review.
+
+## S1-4A ordinary writer integration
+
+[FILESYSTEM_CREATION.md](FILESYSTEM_CREATION.md) creates records observable through
+these unchanged typed reads. Actual create invalidates parent cursors through atomic
+generation updates; failures/retries preserve generation. Tests cover concurrent reads/
+creates, raw paging and unattached roots without fixture substitution. Eight-entry
+pages and extended refusal remain. Future administrative-versus-client pagination
+and authoritative read-barrier scalability need separate contracts/measurements.

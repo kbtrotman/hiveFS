@@ -2,7 +2,12 @@
 #pragma once
 #include "hive_guard_txn.h"
 #include "hive_guard_fs_codec.h"
-/* Only volume, reserved root inode and anchor keys/records are accepted.
- * Positive create return is a staged deterministic absence conflict. */
+/* Typed gets cover approved families. Root create stays restricted to volume,
+ * reserved-root inode and anchor. Positive return is a staged business conflict. */
 int hg_meta_txn_fs_get(struct hg_meta_txn *,const struct hg_fs_key *,struct hg_fs_record *);
 int hg_meta_txn_fs_create(struct hg_meta_txn *,const struct hg_fs_record *);
+
+/* Complete ordinary create: constructs inode/dentry/alias and only the prescribed
+ * parent update. Never a generic typed overwrite. Expected parent must match. */
+int hg_meta_txn_fs_create_child(struct hg_meta_txn *,const struct hg_fs_inode *parent,
+    const struct hg_fs_inode *child,const struct hg_fs_name *,struct hg_fs_time created);

@@ -259,3 +259,12 @@ transaction engine with shared get/stage/absence checks and resource limits. Act
 volume/bootstrap operations stage allocation and records plus existing controls in
 one sync batch after real Raft commitment. See [FILESYSTEM_BOOTSTRAP.md](FILESYSTEM_BOOTSTRAP.md).
 No second commit path or arbitrary-key external API is added.
+
+## S1-4A typed ordinary staging
+
+[FILESYSTEM_CREATION.md](FILESYSTEM_CREATION.md) specifies opcode 58, internal approved-
+family typed reads and atomic counter/inode/dentry/alias/expected-parent staging.
+Generic HGFS/NUL permissions stay unchanged. Reserved-root creation remains restricted;
+`hg_meta_txn_fs_create_child` exposes no arbitrary typed overwrite. Late conflicts
+roll back all provisional data/counter changes; sync WAL, receipts, actual-position,
+idempotency and uncertain-failure behavior reuse the existing transaction engine.

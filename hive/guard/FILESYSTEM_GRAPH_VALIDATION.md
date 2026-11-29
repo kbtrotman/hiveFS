@@ -1,15 +1,14 @@
 # Foundational filesystem graph validation (S1-2B)
 
-Current S1-3A compatibility is **HGRP v6 / HGRS v3**. Explicit administrative
-bootstrap and independent volume/root creation use new HGRC opcodes 56/57; old
-v1/v2 checkpoint reads are supported under the contracts below. Earlier stage
-version numbers describe their original implementation. See
-[FILESYSTEM_BOOTSTRAP.md](FILESYSTEM_BOOTSTRAP.md) for the current authoritative
-creation, retained/compacted-history protection and coordinated upgrade procedure.
+Current compatibility is **HGRP v7 / HGRS v4**, supporting old v1/no-HGFS and valid
+v2/v3 checkpoint reads. [FILESYSTEM_CREATION.md](FILESYSTEM_CREATION.md) documents
+ordinary creation and retained/compacted-history safeguards;
+[FILESYSTEM_BOOTSTRAP.md](FILESYSTEM_BOOTSTRAP.md) retains volume/root creation.
+Earlier stage version descriptions below refer to their original implementation.
 
 This is complete committed-state verification, not an operation or lookup API.
-The S1-2A HGFS/HGFR/OID bytes remain unchanged. Only the narrow S1-3A
-volume/root creation path is enabled; ordinary namespace writers remain disabled.
+The S1-2A HGFS/HGFR/OID bytes remain unchanged. Only narrow S1-3A volume/root and S1-4A empty-regular/ordinary-directory creation
+are enabled; all other namespace mutations remain disabled.
 The shared record codec validates individual records; `hive_guard_fs_graph.c/.h`
 validates relationships; future typed transactions must enforce operation-specific
 preconditions locally. Ordinary lookups/mutations must not scan the whole graph.
@@ -161,3 +160,10 @@ object, volume, anchor, child and basic directory reads with one view per operat
 Generation/context-bound cursors require the future checked generation updates
 specified there. No ordinary namespace mutation, external filesystem API, physical
 lookup or production authorization is enabled. Accepted persistent bytes are unchanged.
+
+## S1-4A invariant-preserving creation
+
+[FILESYSTEM_CREATION.md](FILESYSTEM_CREATION.md) preserves these unchanged same-origin
+graph invariants through one counter/inode/dentry/alias/parent transaction. Actual
+ordinary graphs undergo startup/replay/checkpoint transfer validation. No per-create
+whole-graph scan or schema relaxation exists. HGRP v7/HGRS v4 protect capability.

@@ -266,3 +266,10 @@ object, volume, anchor, child and basic directory reads with one view per operat
 Generation/context-bound cursors require the future checked generation updates
 specified there. No ordinary namespace mutation, external filesystem API, physical
 lookup or production authorization is enabled. Accepted persistent bytes are unchanged.
+
+## S1-4A creation graph
+
+[FILESYSTEM_CREATION.md](FILESYSTEM_CREATION.md) adds an invariant-preserving writer:
+child inode, matching forward/reverse relationship, exact checked parent update,
+allocation and controls. No redundant index/name/identity, generic overwrite, content
+or lifecycle record. Codec/graph implementations and validations remain unchanged.

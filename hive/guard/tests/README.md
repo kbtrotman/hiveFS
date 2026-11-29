@@ -342,3 +342,14 @@ reused numeric IDs. Standalone offline fixture editing is never linked into a gu
 normal binaries have no fixture writer or ordinary namespace mutation endpoint.
 Existing full normal/sanitizer regressions remain separate required gates. See
 [../S1_5A_RESULTS.md](../S1_5A_RESULTS.md) for actual counts and limitations.
+
+## S1-4A ordinary creation
+
+`make -C hive/guard test-fs-create` and
+`SANITIZE=1 bash hive/guard/tests/run_fs_create_tests.sh` run real RocksDB units plus
+nine real-process tests (single member, three voters plus learner). Coverage includes
+actual ordinary creation/attrs/relationships/parent accounting, raw pages/staleness,
+origins, concurrency/reads, failover/quorum, crashes/write errors, replay, checkpoint
+catch-up and actual accepted S1-5A compatibility. Runner builds that exact source unless
+HG_S15A_BINARY names a prebuilt accepted binary. Fixture/bridge limitations are in
+[../FILESYSTEM_CREATION.md](../FILESYSTEM_CREATION.md); no fixture is linked into the normal guard.

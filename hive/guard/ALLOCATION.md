@@ -1,5 +1,11 @@
 # Persistent allocation preparation (Stage 0 Commit 8)
 
+Current S1-4A: [FILESYSTEM_CREATION.md](FILESYSTEM_CREATION.md) enables private empty-file
+and ordinary-directory creation. HGRP v7 / HGRS v4 are current; supported old checkpoint
+reads remain. Historical versions below describe their stage. Production, unsupported
+mutations, client integration and migration remain disabled.
+
+
 Current S1-3A compatibility is **HGRP v6 / HGRS v3**. Explicit administrative
 bootstrap and independent volume/root creation use new HGRC opcodes 56/57; old
 v1/v2 checkpoint reads are supported under the contracts below. Earlier stage
@@ -206,3 +212,9 @@ No validation is weakened or limit raised for this commit. Namespace/object owne
 atomic root/volume creation, legacy ID adoption, cross-cluster volume uniqueness and
 allocator authorization remain future contracts. Existing VFS/Hi-Command and inode/
 directory formats, CAS, EC, placement and physical allocation are unchanged.
+
+## S1-4A atomic consumption
+
+Ordinary creation reserves one existing inode-scope ID within its complete namespace
+transaction. No public reservation RPC/separate commit exists. Consumed gaps/u64 bounds
+and root/volume policy remain unchanged. See [FILESYSTEM_CREATION.md](FILESYSTEM_CREATION.md).

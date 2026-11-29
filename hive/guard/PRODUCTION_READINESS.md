@@ -87,3 +87,17 @@ See [STAGE0_ARCHITECTURE.md](STAGE0_ARCHITECTURE.md) for implemented ownership a
 [STAGE0_VERIFICATION.md](STAGE0_VERIFICATION.md) for the evidence boundary. Passing
 Stage 0 tests does not close these rows. Production activation requires a separate
 review against an explicit supported feature set and deployment profile.
+
+## S1-4A read scalability and administrative scope
+
+Private ordinary creation now preserves the accepted typed-read contracts; it does
+not deliver an external authorized filesystem service. Production remains disabled.
+
+| Requirement | Remaining work |
+| --- | --- |
+| Administrative versus client pagination | Eight-entry admin pages remain; measure/design bounded client paging/cursors under namespace churn before client integration |
+| Authoritative read-barrier scalability | Measure leader/barrier cost and consider reviewed batching/read-index strategies without weakening linearizability |
+
+Content publication, authentication, lifetime/retention and existing checkpoint
+capacity/receipt-history blockers remain unchanged. See
+[FILESYSTEM_CREATION.md](FILESYSTEM_CREATION.md).

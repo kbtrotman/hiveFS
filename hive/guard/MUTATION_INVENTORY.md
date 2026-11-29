@@ -189,3 +189,13 @@ only typed metadata requests through hg_consensus_read_fs and the existing real
 barrier, then one existing-store snapshot. No raw key/SQL/physical lookup or new
 mutation opcode/write sink is introduced. All 38 HGRC dispositions and legacy fences
 remain unchanged; reads do not advance durable metadata application or namespace state.
+
+## S1-4A ordinary creation (FS_CREATE_OBJECT, 58)
+
+Private fs_create -> real Raft -> hg_fs_create_stage -> hg_meta_txn_fs_create_child
+owns empty regular/directory creation only. One sync transaction reserves the typed
+origin-volume inode, creates inode/dentry/reverse alias and conditionally updates the
+parent generation/count/times with result/request/receipt/actual applied position.
+No generic typed overwrite, arbitrary NUL-key access, SQL or new raw write owner is
+introduced. All legacy write, content, rename/link/unlink/attribute and physical
+publication routes remain fenced. No caller selects a child ID or foreign origin.
