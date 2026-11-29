@@ -150,8 +150,10 @@ int hg_fs_prefix_encode(enum hg_fs_kind kind, struct hg_fs_oid id, void *out,
     uint8_t bytes[HG_FS_PARENT_PREFIX], *p = bytes; key_header(&p, kind); put_oid(&p, id);
     memcpy(out, bytes, sizeof(bytes)); *written = sizeof(bytes); return 0;
 }
-static bool type_valid(uint8_t type)
-{ return type == HG_FS_REGULAR || type == HG_FS_DIRECTORY; }
+bool hg_fs_type_valid(uint8_t type)
+{ return type>=HG_FS_REGULAR && type<=HG_FS_BLOCK; }
+int hg_fs_target_validate(const uint8_t *target,size_t length)
+{return target && length && length<=HG_FS_TARGET_MAX && !memchr(target,0,length)?0:-EINVAL;}
 static bool time_valid(struct hg_fs_time t)
 { return t.nanoseconds < 1000000000u; }
 int hg_fs_record_validate(const struct hg_fs_record *r)
@@ -168,10 +170,18 @@ int hg_fs_record_validate(const struct hg_fs_record *r)
                r->u.anchor.root.inode_id == HG_FS_ROOT_INODE ? 0 : -EINVAL;
     case HG_FS_INODE: {
         const struct hg_fs_inode *i = &r->u.inode;
-        if (!type_valid(i->type)) return -EOPNOTSUPP;
+        if (!hg_fs_type_valid(i->type)) return -EOPNOTSUPP;
         if (!hg_fs_oid_valid(i->oid) || !i->generation || (i->mode & ~07777u) ||
             !time_valid(i->atime) || !time_valid(i->mtime) || !time_valid(i->ctime)) return -EINVAL;
-        if (i->size) return -EOPNOTSUPP; /* No content/manifest schema guessed. */
+        if(i->type!=HG_FS_SYMLINK && i->target_length)return -EINVAL;
+        if(i->type!=HG_FS_CHARACTER && i->type!=HG_FS_BLOCK && (i->device_major || i->device_minor))return -EINVAL;
+        if(i->type>=HG_FS_SYMLINK) {
+            if(i->has_parent || !zero_oid(i->parent) || i->subdirectories || i->oid.inode_id==HG_FS_ROOT_INODE)return -EINVAL;
+            if(i->type==HG_FS_SYMLINK)return i->mode==0777 && i->content==HG_FS_CONTENT_INLINE_TARGET &&
+                i->size==i->target_length && !hg_fs_target_validate(i->target,i->target_length)?0:-EINVAL;
+            return i->size==0 && i->content==HG_FS_CONTENT_NONE?0:-EINVAL;
+        }
+        if (i->size) return -EOPNOTSUPP; /* Ordinary content remains unsupported. */
         if (i->type == HG_FS_REGULAR)
             return i->oid.inode_id != HG_FS_ROOT_INODE && i->content == HG_FS_CONTENT_EMPTY &&
                    !i->has_parent && zero_oid(i->parent) && !i->subdirectories ? 0 : -EINVAL;
@@ -182,7 +192,7 @@ int hg_fs_record_validate(const struct hg_fs_record *r)
     }
     case HG_FS_DENTRY: case HG_FS_ALIAS: {
         const struct hg_fs_entry *e = &r->u.entry;
-        if (!type_valid(e->child_type)) return -EOPNOTSUPP;
+        if (!hg_fs_type_valid(e->child_type)) return -EOPNOTSUPP;
         if (!hg_fs_oid_valid(e->parent) || !hg_fs_oid_valid(e->child) || !e->generation ||
             hg_fs_oid_equal(e->parent, e->child) ||
             (e->child.inode_id == HG_FS_ROOT_INODE && e->child_type != HG_FS_DIRECTORY)) return -EINVAL;
@@ -208,7 +218,9 @@ static size_t payload_size(const struct hg_fs_record *r)
 {
     switch (r->kind) {
     case HG_FS_VOLUME: case HG_FS_ANCHOR: return 32;
-    case HG_FS_INODE: return 100 + (r->u.inode.has_parent ? HG_FS_OID_BYTES : 0);
+    case HG_FS_INODE: return 100 + (r->u.inode.has_parent ? HG_FS_OID_BYTES : 0) +
+        (r->u.inode.type==HG_FS_SYMLINK?2+r->u.inode.target_length:
+         (r->u.inode.type==HG_FS_CHARACTER || r->u.inode.type==HG_FS_BLOCK)?8:0);
     case HG_FS_DENTRY: case HG_FS_ALIAS: return 46 + r->u.entry.name.length;
     default: return 0;
     }
@@ -246,6 +258,8 @@ int hg_fs_record_encode(const struct hg_fs_record *r, void *key, size_t key_capa
         put(&p, i->generation, 8); put(&p, i->size, 8); put(&p, i->ordinary_links, 8); put(&p, i->subdirectories, 8);
         put_time(&p, i->atime); put_time(&p, i->mtime); put_time(&p, i->ctime);
         if (i->has_parent) put_oid(&p, i->parent);
+        if(i->type==HG_FS_SYMLINK){put(&p,i->target_length,2);memcpy(p,i->target,i->target_length);p+=i->target_length;}
+        if(i->type==HG_FS_CHARACTER || i->type==HG_FS_BLOCK){put(&p,i->device_major,4);put(&p,i->device_minor,4);}
         break;
     }
     case HG_FS_DENTRY: case HG_FS_ALIAS: {
@@ -282,6 +296,12 @@ static int get_payload(struct reader *r, struct hg_fs_record *record)
         TRY(get(r, 8, &i->ordinary_links)); TRY(get(r, 8, &i->subdirectories));
         TRY(get_time(r, &i->atime)); TRY(get_time(r, &i->mtime)); TRY(get_time(r, &i->ctime));
         if (i->has_parent) TRY(get_oid(r, &i->parent));
+        if(i->type==HG_FS_SYMLINK) {
+            TRY(get(r,2,&x));if(!x || x>HG_FS_TARGET_MAX)return -EBADMSG;
+            if(x>r->left)return -EMSGSIZE;
+            i->target_length=x;memcpy(i->target,r->p,x);r->p+=x;r->left-=x;
+        }
+        if(i->type==HG_FS_CHARACTER || i->type==HG_FS_BLOCK){TRY(get(r,4,&x));i->device_major=x;TRY(get(r,4,&x));i->device_minor=x;}
         return 0;
     }
     case HG_FS_DENTRY: case HG_FS_ALIAS: {

@@ -28,6 +28,8 @@ static void record(struct output *o,const struct hg_fs_record *r)
         append(o,",\"type\":%u,\"content\":%u,\"mode\":%u,\"uid\":%u,\"gid\":%u,\"generation\":%"PRIu64",\"size\":%"PRIu64
             ",\"ordinary_links\":%"PRIu64",\"subdirectories\":%"PRIu64",\"parent\":",i->type,i->content,i->mode,i->uid,i->gid,i->generation,i->size,i->ordinary_links,i->subdirectories);
         if(i->has_parent)oid(o,i->parent);else append(o,"null");
+        if(i->type==HG_FS_SYMLINK)append(o,",\"target_length\":%u",i->target_length);
+        if(i->type==HG_FS_CHARACTER || i->type==HG_FS_BLOCK)append(o,",\"device_major\":%u,\"device_minor\":%u",i->device_major,i->device_minor);
         append(o,",\"atime\":");timestamp(o,i->atime);append(o,",\"mtime\":");timestamp(o,i->mtime);append(o,",\"ctime\":");timestamp(o,i->ctime);append(o,"}");
     } else o->error=-EINVAL;
 }

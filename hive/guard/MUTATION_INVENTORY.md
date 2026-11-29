@@ -199,3 +199,13 @@ parent generation/count/times with result/request/receipt/actual applied positio
 No generic typed overwrite, arbitrary NUL-key access, SQL or new raw write owner is
 introduced. All legacy write, content, rename/link/unlink/attribute and physical
 publication routes remain fenced. No caller selects a child ID or foreign origin.
+
+## S1-4B special objects and attributes
+
+FS_CREATE_SPECIAL (59) extends the existing shared create orchestration, preserving
+FS_CREATE_OBJECT (58) bytes/replay. FS_SETATTR (60) changes only the selected permitted
+attributes and checked inode generation/ctime through hg_meta_txn_fs_setattr. Neither
+adds a raw write owner, SQL path or generic typed overwrite. Symlink readlink is a
+leader/barrier typed read, not a mutation; extended control frames admit only special
+create/readlink. Runtime devices/FIFO/socket use, traversal/content and all later
+namespace mutation routes remain disabled.

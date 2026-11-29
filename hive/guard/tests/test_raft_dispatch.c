@@ -19,5 +19,5 @@ int main(void)
     assert(hifs_raft_submit_put_block(NULL) == -EOPNOTSUPP);
     assert(hifs_raft_submit_put_dirent(NULL) == -EOPNOTSUPP);
     assert(hifs_raft_submit_snapshot_mark(1) == -EOPNOTSUPP);
-    puts("PASS all 39 direct-apply gateways reject mutation; legacy submissions cannot bypass Raft");
+    puts("PASS all 41 direct-apply gateways reject mutation; legacy submissions cannot bypass Raft");
 }

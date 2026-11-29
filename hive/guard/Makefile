@@ -163,3 +163,7 @@ test-fs-read: $(MAIN)
 .PHONY: test-fs-create
 test-fs-create: $(MAIN)
 	bash tests/run_fs_create_tests.sh
+
+.PHONY: test-fs-special
+test-fs-special: $(MAIN)
+	bash tests/run_fs_special_tests.sh

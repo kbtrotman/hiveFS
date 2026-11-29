@@ -1,5 +1,12 @@
 # Foundational filesystem graph validation (S1-2B)
 
+Current S1-4B adds private symlink/FIFO/device metadata and permitted attribute updates:
+[FILESYSTEM_SPECIAL_OBJECTS.md](FILESYSTEM_SPECIAL_OBJECTS.md) and
+[FILESYSTEM_ATTRIBUTES.md](FILESYSTEM_ATTRIBUTES.md). HGRP v8/HGRS v5 are current;
+earlier version/scope statements below describe their original stage. Ordinary
+record/opcode-58 bytes stay unchanged. Production and later namespace mutations remain disabled.
+
+
 Current compatibility is **HGRP v7 / HGRS v4**, supporting old v1/no-HGFS and valid
 v2/v3 checkpoint reads. [FILESYSTEM_CREATION.md](FILESYSTEM_CREATION.md) documents
 ordinary creation and retained/compacted-history safeguards;
@@ -167,3 +174,12 @@ lookup or production authorization is enabled. Accepted persistent bytes are unc
 graph invariants through one counter/inode/dentry/alias/parent transaction. Actual
 ordinary graphs undergo startup/replay/checkpoint transfer validation. No per-create
 whole-graph scan or schema relaxation exists. HGRP v7/HGRS v4 protect capability.
+
+## S1-4B payloads and unchanged graph traversal
+
+The codec now validates exact symlink/FIFO/device shapes; existing graph logic treats
+them as nondirectories with positive ordinary aliases and no subdirectories/parent.
+Symlink strings are never traversed. Canonical directory cycles, counts, authority
+and alias equality remain unchanged. Decoded buffers grow, not the 32-byte node index
+or checkpoint limits. Capture/install/recovery validates actual new graphs under
+[FILESYSTEM_SPECIAL_OBJECTS.md](FILESYSTEM_SPECIAL_OBJECTS.md).

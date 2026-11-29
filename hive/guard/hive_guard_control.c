@@ -107,17 +107,22 @@ static int volume_request(const struct hg_runtime_config *cfg,const struct hive_
     t->cluster_id=cfg->cluster_id;t->mode=mode;t->uid=uid;t->gid=gid;t->created=created;
     return hg_mutation_valid(cmd,cfg->cluster_id)?0:-EINVAL;
 }
-static int object_request(const struct hg_runtime_config *cfg,const struct hive_config_value *root,struct RaftCmd *cmd)
+static int object_request(const struct hg_runtime_config *cfg,const struct hive_config_value *root,struct RaftCmd *cmd,bool special)
 {
     const char *const allowed[]={"op","request_id","parent_origin_volume_id","parent_inode_id","name_hex","type",
-        "mode","uid","gid","created_seconds","created_nanoseconds","expected_parent_generation"};
+        "mode","uid","gid","created_seconds","created_nanoseconds","expected_parent_generation","target_hex","device_major","device_minor"};
     if(cfg->mode!=HG_MODE_DEVELOPMENT && cfg->mode!=HG_MODE_CLUSTER_TEST)return -EOPNOTSUPP;
-    if(!fields(root,allowed,12))return -EINVAL;
+    if(!fields(root,allowed,special?15:12))return -EINVAL;
     const char *id=string(root,"request_id"),*type=string(root,"type"),*name=string(root,"name_hex");
     if(!id || !*id || strlen(id)>128 || !type || !name || !*name || strlen(name)%2 || strlen(name)>2*HG_FS_NAME_MAX)return -EINVAL;
-    cmd->op_type=HG_OP_FS_CREATE_OBJECT;struct RaftFsCreateTxn *t=&cmd->u.fs_create;
+    cmd->op_type=special?HG_OP_FS_CREATE_SPECIAL:HG_OP_FS_CREATE_OBJECT;
+    struct RaftFsCreateTxn *t=special?&cmd->u.fs_special.common:&cmd->u.fs_create;
     if(!strcmp(type,"file"))t->type=HG_FS_REGULAR;
     else if(!strcmp(type,"directory"))t->type=HG_FS_DIRECTORY;
+    else if(special && !strcmp(type,"symlink"))t->type=HG_FS_SYMLINK;
+    else if(special && !strcmp(type,"fifo"))t->type=HG_FS_FIFO;
+    else if(special && !strcmp(type,"character"))t->type=HG_FS_CHARACTER;
+    else if(special && !strcmp(type,"block"))t->type=HG_FS_BLOCK;
     else return -EOPNOTSUPP;
     if(number(root,"parent_origin_volume_id",UINT64_MAX,0,&t->parent.origin_volume_id) ||
        number(root,"parent_inode_id",UINT64_MAX,0,&t->parent.inode_id))return -EINVAL;
@@ -131,9 +136,102 @@ static int object_request(const struct hg_runtime_config *cfg,const struct hive_
         t->has_expected_generation=1;
         if(number(root,"expected_parent_generation",UINT64_MAX,0,&t->expected_generation) || !t->expected_generation)return -EINVAL;
     }
-    if(attributes(root,t->type==HG_FS_REGULAR?0644:0755,&t->mode,&t->uid,&t->gid,&t->created))return -EINVAL;
+    if(special && t->type<HG_FS_SYMLINK)return -EOPNOTSUPP;
+    if(special) {
+        struct RaftFsSpecialTxn *s=&cmd->u.fs_special;const char *target=string(root,"target_hex");
+        bool device=t->type==HG_FS_CHARACTER || t->type==HG_FS_BLOCK;
+        if(t->type==HG_FS_SYMLINK) {
+            if(!target || !*target || strlen(target)%2 || strlen(target)>2*HG_FS_TARGET_MAX)return -EINVAL;
+            s->target_length=strlen(target)/2;
+            for(unsigned i=0;i<s->target_length;++i){char pair[3]={target[2*i],target[2*i+1],0};
+                if(strspn(pair,"0123456789abcdefABCDEF")!=2)return -EINVAL;
+                s->target[i]=strtoul(pair,NULL,16);}
+        } else if(hive_config_get(root,"target_hex"))return -EINVAL;
+        if(device) {
+            uint64_t major,minor;
+            if(!hive_config_get(root,"device_major") || !hive_config_get(root,"device_minor") ||
+               number(root,"device_major",UINT32_MAX,0,&major) || number(root,"device_minor",UINT32_MAX,0,&minor))return -EINVAL;
+            s->device_major=major;s->device_minor=minor;
+        } else if(hive_config_get(root,"device_major") || hive_config_get(root,"device_minor"))return -EINVAL;
+    }
+    uint32_t default_mode=t->type==HG_FS_DIRECTORY?0755:t->type==HG_FS_SYMLINK?0777:0644;
+    if(attributes(root,default_mode,&t->mode,&t->uid,&t->gid,&t->created))return -EINVAL;
     t->cluster_id=cfg->cluster_id;t->request_length=strlen(id);memcpy(t->request,id,t->request_length);
     return hg_mutation_valid(cmd,cfg->cluster_id)?0:-EINVAL;
+}
+static int time_input(const struct hive_config_value *root,const char *seconds,const char *nanos,struct hg_fs_time *out)
+{
+    const struct hive_config_value *v=hive_config_get(root,seconds);uint64_t ns;
+    if(!v || v->type!=HIVE_CONFIG_NUMBER || !v->text || !*v->text)return -EINVAL;
+    const char *digits=v->text+(*v->text=='-');if(!*digits || strspn(digits,"0123456789")!=strlen(digits))return -EINVAL;
+    errno=0;char *end;long long sec=strtoll(v->text,&end,10);if(errno || *end)return -EINVAL;
+    if(!hive_config_get(root,nanos) || number(root,nanos,999999999,0,&ns))return -EINVAL;
+    *out=(struct hg_fs_time){sec,ns};return 0;
+}
+static int attr_request(const struct hg_runtime_config *cfg,const struct hive_config_value *root,struct RaftCmd *cmd)
+{
+    if(cfg->mode!=HG_MODE_DEVELOPMENT && cfg->mode!=HG_MODE_CLUSTER_TEST)return -EOPNOTSUPP;
+    const char *const allowed[]={"op","request_id","origin_volume_id","inode_id","mask","expected_generation","mode","uid","gid",
+        "atime_seconds","atime_nanoseconds","mtime_seconds","mtime_nanoseconds","changed_seconds","changed_nanoseconds"};
+    if(!fields(root,allowed,15))return -EINVAL;
+    const char *id=string(root,"request_id");if(!id || !*id || strlen(id)>128)return -EINVAL;
+    cmd->op_type=HG_OP_FS_SETATTR;struct RaftFsAttrTxn *t=&cmd->u.fs_attr;uint64_t mask;
+    t->cluster_id=cfg->cluster_id;t->request_length=strlen(id);memcpy(t->request,id,t->request_length);
+    if(number(root,"origin_volume_id",UINT64_MAX,0,&t->oid.origin_volume_id) || number(root,"inode_id",UINT64_MAX,0,&t->oid.inode_id) ||
+       number(root,"mask",31,0,&mask) || !mask)return -EINVAL;
+    t->mask=mask;
+    const char *names[]={"mode","uid","gid"};uint32_t *dest[]={&t->mode,&t->uid,&t->gid};
+    for(unsigned i=0;i<3;++i) {
+        bool present=hive_config_get(root,names[i])!=NULL;if(present!=((mask & (1u<<i))!=0))return -EINVAL;
+        if(present){uint64_t n;if(number(root,names[i],i?UINT32_MAX:07777,0,&n))return -EINVAL;*dest[i]=n;}
+    }
+    const char *sec[]={"atime_seconds","mtime_seconds"},*ns[]={"atime_nanoseconds","mtime_nanoseconds"};
+    struct hg_fs_time *dest_time[]={&t->atime,&t->mtime};
+    for(unsigned i=0;i<2;++i) {
+        bool selected=(mask & (8u<<i))!=0;
+        if(selected){if(time_input(root,sec[i],ns[i],dest_time[i]))return -EINVAL;}
+        else if(hive_config_get(root,sec[i]) || hive_config_get(root,ns[i]))return -EINVAL;
+    }
+    if(hive_config_get(root,"expected_generation")){t->has_expected_generation=1;
+        if(number(root,"expected_generation",UINT64_MAX,0,&t->expected_generation) || !t->expected_generation)return -EINVAL;}
+    if(time_input(root,"changed_seconds","changed_nanoseconds",&t->changed))return -EINVAL;
+    return hg_mutation_valid(cmd,cfg->cluster_id)?0:-EINVAL;
+}
+static int readlink_control(const struct hg_runtime_config *cfg,const struct hive_config_value *root,char *response,size_t capacity)
+{
+    if(cfg->mode!=HG_MODE_DEVELOPMENT && cfg->mode!=HG_MODE_CLUSTER_TEST)return -EOPNOTSUPP;
+    const char *const allowed[]={"op","origin_volume_id","inode_id"};if(!fields(root,allowed,3))return -EINVAL;
+    struct hg_fs_read_request q={.kind=HG_FS_READ_LINK,.cluster_id=cfg->cluster_id};
+    if(number(root,"origin_volume_id",UINT64_MAX,0,&q.oid.origin_volume_id) || number(root,"inode_id",UINT64_MAX,0,&q.oid.inode_id))return -EINVAL;
+    struct hg_fs_read_result result;int rc=hg_consensus_read_fs(&q,&result);if(rc)return rc;
+    const struct hg_fs_inode *i=&result.record.u.inode;
+    int n=snprintf(response,capacity,"{\"status\":0,\"read_version\":1,\"consistency\":\"linearizable\",\"oid\":{\"origin_volume_id\":%"PRIu64",\"inode_id\":%"PRIu64"},\"target_length\":%u,\"target_hex\":\"",q.oid.origin_volume_id,q.oid.inode_id,i->target_length);
+    if(n<0 || (size_t)n>=capacity || 2u*i->target_length+3u>capacity-(size_t)n)return -E2BIG;
+    static const char digits[]="0123456789abcdef";size_t used=n;
+    for(unsigned j=0;j<i->target_length;++j){response[used++]=digits[i->target[j]>>4];response[used++]=digits[i->target[j]&15];}
+    response[used++]='"';response[used++]='}';response[used]=0;return 0;
+}
+static void control_error(int rc,char *response,size_t capacity)
+{
+    struct hg_consensus_status s;hg_consensus_status(&s);
+    snprintf(response,capacity,"{\"status\":%d,\"leader_id\":%"PRIu64",\"leader_address\":\"%s\",\"outcome_unknown\":%s}",rc,s.leader_id,s.leader_address,(rc==-EAGAIN || rc==-ETIMEDOUT)?"true":"false");
+}
+void hg_guard_control_large_request(const struct hg_runtime_config *cfg,const char *input,size_t length,char response[HG_CONTROL_LARGE_RESPONSE])
+{
+    if(!length || length>HG_CONTROL_LARGE_FRAME){control_error(-E2BIG,response,HG_CONTROL_LARGE_RESPONSE);return;}
+    struct hive_config_value *root=NULL;char error[128];int rc=hive_config_parse(input,length,&root,error,sizeof(error));
+    const char *op=rc?NULL:string(root,"op");
+    if(!rc && cfg->mode!=HG_MODE_DEVELOPMENT && cfg->mode!=HG_MODE_CLUSTER_TEST)rc=-EOPNOTSUPP;
+    if(!rc && op && !strcmp(op,"fs_readlink"))rc=readlink_control(cfg,root,response,HG_CONTROL_LARGE_RESPONSE);
+    else if(!rc && op && !strcmp(op,"fs_create_special")) {
+        struct RaftCmd cmd={0};rc=object_request(cfg,root,&cmd,true);struct hg_meta_result result;uint64_t index=0;
+        if(!rc)rc=hg_consensus_submit(&cmd,&result,&index);
+        if(!rc){struct hg_fs_object_result created={0};if(!result.code)rc=hg_fs_object_result_decode(result.data,result.length,&created);
+            if(!rc)snprintf(response,HG_CONTROL_LARGE_RESPONSE,"{\"status\":0,\"outcome\":%u,\"index\":%"PRIu64",\"original_index\":%"PRIu64",\"replayed\":%s,\"oid\":{\"origin_volume_id\":%"PRIu64",\"inode_id\":%"PRIu64"},\"parent_generation\":%"PRIu64"}",
+                result.code,index,result.original_position.index,result.replayed?"true":"false",created.oid.origin_volume_id,created.oid.inode_id,created.parent_generation);}
+    } else if(!rc)rc=-EOPNOTSUPP;
+    if(rc)control_error(rc,response,HG_CONTROL_LARGE_RESPONSE);
+    hive_config_free(root);
 }
 void hg_guard_control_request(const struct hg_runtime_config *cfg, const char *input, size_t length,
                     char response[4096])
@@ -157,8 +255,16 @@ void hg_guard_control_request(const struct hg_runtime_config *cfg, const char *i
             snprintf(response,4096,"{\"status\":0,\"checkpoint_requested\":true,\"index\":%"PRIu64"}",index);
             hive_config_free(root);return;
         }
-    } else if(!rc && op && !strcmp(op,"fs_create")) {
-        struct RaftCmd cmd={0};rc=object_request(cfg,root,&cmd);
+    } else if(!rc && op && !strcmp(op,"fs_readlink")) {
+        rc=readlink_control(cfg,root,response,4096);if(!rc){hive_config_free(root);return;}
+    } else if(!rc && op && !strcmp(op,"fs_setattr")) {
+        struct RaftCmd cmd={0};rc=attr_request(cfg,root,&cmd);uint64_t applied=0;struct hg_meta_result result;
+        if(!rc)rc=hg_consensus_submit(&cmd,&result,&applied);
+        if(!rc){struct hg_fs_attr_result value={0};if(!result.code)rc=hg_fs_attr_result_decode(result.data,result.length,&value);
+            if(!rc){snprintf(response,4096,"{\"status\":0,\"outcome\":%u,\"index\":%"PRIu64",\"original_index\":%"PRIu64",\"replayed\":%s,\"oid\":{\"origin_volume_id\":%"PRIu64",\"inode_id\":%"PRIu64"},\"generation\":%"PRIu64",\"changed\":%s}",
+                result.code,applied,result.original_position.index,result.replayed?"true":"false",value.oid.origin_volume_id,value.oid.inode_id,value.generation,value.changed?"true":"false");hive_config_free(root);return;}}
+    } else if(!rc && op && (!strcmp(op,"fs_create") || !strcmp(op,"fs_create_special"))) {
+        struct RaftCmd cmd={0};rc=object_request(cfg,root,&cmd,!strcmp(op,"fs_create_special"));
         if(!rc) {
             struct hg_meta_result result;rc=hg_consensus_submit(&cmd,&result,&index);
             if(!rc) {

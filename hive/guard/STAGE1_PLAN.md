@@ -1,9 +1,8 @@
 # Stage 1 roadmap after S1-1 architectural review
 
-S1-1 through S1-5A c6bd8af1 are accepted. **S1-4A only is authorized:** private
-empty-file and ordinary-directory creation. Volume/root creation and typed reads stay
-supported. Later mutations, general filesystem RPC, migration, client changes and
-production activation require separate approval.
+S1-1 through S1-4A 0186fc3d are accepted. **S1-4B only is authorized:** private
+additional-type creation, readlink and permitted atomic attributes. Later namespace
+mutations, general client RPC, content, migration and production need separate approval.
 [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md) remains in force.
 
 Review entry point: [S1_1_REVIEW.md](S1_1_REVIEW.md), with consolidated D01–D16
@@ -140,7 +139,7 @@ describe implemented point reads, bounded basic enumeration, cursor/consistency 
 future generation obligations. That assignment stopped before S1-4A. Its later explicit
 approval and bounded ordinary writer are documented below.
 
-## S1-4A stop boundary
+## Historical S1-4A stop boundary
 
 Accepted S1-5A c6bd8af1 is the base. [FILESYSTEM_CREATION.md](FILESYSTEM_CREATION.md) and
 [S1_4A_RESULTS.md](S1_4A_RESULTS.md) document private ordinary creation with unchanged
@@ -148,3 +147,13 @@ record/graph/read/allocation contracts and HGRP v7/HGRS v4 capability guards. St
 review. S1-4B type/attribute and S1-6A rename/link/count/cycle/overwrite contracts remain
 pending and unapproved. Add administrative-versus-client pagination and authoritative
 per-read-barrier scalability to the existing capacity/authorization/content backlog.
+
+## S1-4B stop boundary
+
+Accepted S1-4A 0186fc3d is the base. Private symlink/FIFO/device creation, readlink and
+permitted atomic attrs are implemented under
+[FILESYSTEM_SPECIAL_OBJECTS.md](FILESYSTEM_SPECIAL_OBJECTS.md) and
+[FILESYSTEM_ATTRIBUTES.md](FILESYSTEM_ATTRIBUTES.md). Review
+[S1_4B_RESULTS.md](S1_4B_RESULTS.md). Stop before S1-6A. Rename/link/cycle/overwrite/root
+mutation contracts, content/truncation, target replacement/traversal, runtime devices/
+FIFO/sockets, external auth/ACL/security and client representability remain unapproved.

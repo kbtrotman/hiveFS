@@ -273,3 +273,10 @@ lookup or production authorization is enabled. Accepted persistent bytes are unc
 child inode, matching forward/reverse relationship, exact checked parent update,
 allocation and controls. No redundant index/name/identity, generic overwrite, content
 or lifecycle record. Codec/graph implementations and validations remain unchanged.
+
+## S1-4B additive inode payloads
+
+[FILESYSTEM_SPECIAL_OBJECTS.md](FILESYSTEM_SPECIAL_OBJECTS.md) adds inline raw targets
+and portable u32 device components to existing type-independent composite inode keys.
+No manifest/CAS/placement/extra identity or graph edge is inferred. Attribute-only
+staging preserves immutable/type payload fields; no generic replacement is exposed.

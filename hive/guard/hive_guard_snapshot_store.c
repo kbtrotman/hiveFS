@@ -51,7 +51,7 @@ int hg_snapshot_decode(const void *bytes,size_t length,uint64_t cluster,const ui
     if(!bytes || !group || !out || !cluster || length<HG_SNAPSHOT_HEADER+32 || length>HG_SNAPSHOT_MAX_BYTES)return -EMSGSIZE;
     const uint8_t *b=bytes;uint8_t hash[32];struct hg_snapshot_view v={0};
     if(memcmp(b,"HGRS",4) || get(b+6,2))return -EBADMSG;
-    if(get(b+4,2)!=1 && get(b+4,2)!=2 && get(b+4,2)!=3 && get(b+4,2)!=4)return -EPROTONOSUPPORT;
+    if(get(b+4,2)!=1 && get(b+4,2)!=2 && get(b+4,2)!=3 && get(b+4,2)!=4 && get(b+4,2)!=5)return -EPROTONOSUPPORT;
     if(get(b+8,8)!=cluster || memcmp(b+56,group,32))return -EXDEV;
     v.cluster=cluster;memcpy(v.group,group,32);
     v.checkpoint=(struct hg_meta_position){get(b+16,8),get(b+24,8)};
@@ -71,6 +71,7 @@ int hg_snapshot_decode(const void *bytes,size_t length,uint64_t cluster,const ui
         r->key=b+cursor;r->value=r->key+r->key_length;cursor+=r->key_length+r->length;
         rc=hg_snapshot_record_class(r->key,r->key_length,r->value,r->length,cluster);
         if(rc!=1){rc=rc<0?rc:-EBADMSG;break;}rc=0;
+        if(get(b+4,2)<5 && r->key_length>=7 && !memcmp(r->key,"\0HGFS\1\2",7) && r->length>32 && r->value[32]>=HG_FS_SYMLINK){rc=-EPROTONOSUPPORT;break;}
         if(i && order(v.records[i-1].key,v.records[i-1].key_length,r->key,r->key_length)>=0){rc=-EBADMSG;break;}
     }
     if(!rc && cursor!=end)rc=-EBADMSG;
@@ -150,9 +151,9 @@ int hg_snapshot_export(uint64_t cluster,const uint8_t group[32],struct hg_meta_p
     if(!out || !length || !group || !cluster)return -EINVAL;
     *out=NULL;*length=0;uint8_t *b=NULL;size_t used=0,count=0;
     int rc=capture(cluster,false,&b,&used,&count);if(rc)return rc;
-    /* V4 marks ordinary-creation capability: old snapshot decoders reject even an empty
-     * graph written by this implementation. V1/no-HGFS and V2/V3 remain read-only compatible. */
-    memcpy(b,"HGRS\0\4\0\0",8);put(b+8,cluster,8);put(b+16,checkpoint.term,8);put(b+24,checkpoint.index,8);
+    /* V5 marks special-type and attribute capability: old snapshot decoders reject even an empty
+     * graph written by this implementation. V1/no-HGFS and V2/V3/V4 remain read-only compatible for their original record types. */
+    memcpy(b,"HGRS\0\5\0\0",8);put(b+8,cluster,8);put(b+16,checkpoint.term,8);put(b+24,checkpoint.index,8);
     put(b+48,count,4);put(b+52,used-HG_SNAPSHOT_HEADER,4);memcpy(b+56,group,32);rc=sha(b,used,b+used);
     struct hg_snapshot_view view={0};
     if(!rc)rc=hg_snapshot_decode(b,used+32,cluster,group,&view);

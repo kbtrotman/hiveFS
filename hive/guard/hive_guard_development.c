@@ -192,8 +192,14 @@ static int serve(const struct hg_runtime_config *cfg)
         setsockopt(client,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout));
         uint32_t netlen;
         if (full(client,&netlen,4,false)) {
-            size_t len = ntohl(netlen);
-            if (len && len <= 4096) {
+            uint32_t frame=ntohl(netlen);size_t len=frame & UINT32_C(0x7fffffff);
+            if((frame & UINT32_C(0x80000000)) && len && len<=HG_CONTROL_LARGE_FRAME) {
+                char input[HG_CONTROL_LARGE_FRAME],response[HG_CONTROL_LARGE_RESPONSE];
+                if(full(client,input,len,false)) {
+                    hg_guard_control_large_request(cfg,input,len,response);netlen=htonl(strlen(response));
+                    if(full(client,&netlen,4,true) && full(client,response,strlen(response),true))hg_consensus_event("response_sent",0,0,0,0);
+                }
+            } else if (!(frame & UINT32_C(0x80000000)) && len && len <= 4096) {
                 char input[4096],response[4096];
                 if (full(client,input,len,false)) {
                     hg_guard_control_request(cfg,input,len,response); netlen = htonl(strlen(response));

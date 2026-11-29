@@ -353,3 +353,15 @@ origins, concurrency/reads, failover/quorum, crashes/write errors, replay, check
 catch-up and actual accepted S1-5A compatibility. Runner builds that exact source unless
 HG_S15A_BINARY names a prebuilt accepted binary. Fixture/bridge limitations are in
 [../FILESYSTEM_CREATION.md](../FILESYSTEM_CREATION.md); no fixture is linked into the normal guard.
+
+## S1-4B additional types and attrs
+
+`make -C hive/guard test-fs-special` / `SANITIZE=1 bash hive/guard/tests/run_fs_special_tests.sh`
+run native real RocksDB transaction tests, pure native/packed goldens and eleven real-
+process tests (single member and three voters plus learner). They cover actual types,
+full-length targets/framing, attrs/noops/cursors, atomicity, both new operation crash/
+write boundaries, follower/leader failure, replay/compaction/lagging recovery, local
+physical isolation and actual accepted S1-4A compatibility. HG_S14A_BINARY optionally
+supplies an exact accepted executable; otherwise archived source is built. Native unit
+positions/overflow/orphan fixtures are explicitly separate from authoritative process
+operations. No fixture or fault switch is linked into normal guard.

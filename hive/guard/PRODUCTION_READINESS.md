@@ -101,3 +101,13 @@ not deliver an external authorized filesystem service. Production remains disabl
 Content publication, authentication, lifetime/retention and existing checkpoint
 capacity/receipt-history blockers remain unchanged. See
 [FILESYSTEM_CREATION.md](FILESYSTEM_CREATION.md).
+
+## S1-4B special metadata remains administrative
+
+Inline targets/device numbers and attr changes are storage metadata only. Future
+clients must qualify device-number representability, node/mount device restrictions,
+symlink traversal/view/security semantics and umask/inheritance/ACL/security attrs.
+No runtime devices/FIFO/sockets, content, external principal enforcement or production
+activation is delivered. The marked 12288-byte control extension is limited to two
+private operations, not a general client protocol. Existing read/checkpoint scalability
+and retention blockers remain. See [FILESYSTEM_SPECIAL_OBJECTS.md](FILESYSTEM_SPECIAL_OBJECTS.md).

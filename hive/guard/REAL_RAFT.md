@@ -1,5 +1,12 @@
 # Single-node development Raft (Stage 0 Commits 4–5)
 
+Current S1-4B adds private symlink/FIFO/device metadata and permitted attribute updates:
+[FILESYSTEM_SPECIAL_OBJECTS.md](FILESYSTEM_SPECIAL_OBJECTS.md) and
+[FILESYSTEM_ATTRIBUTES.md](FILESYSTEM_ATTRIBUTES.md). HGRP v8/HGRS v5 are current;
+earlier version/scope statements below describe their original stage. Ordinary
+record/opcode-58 bytes stay unchanged. Production and later namespace mutations remain disabled.
+
+
 Current S1-4A: [FILESYSTEM_CREATION.md](FILESYSTEM_CREATION.md) enables private empty-file
 and ordinary-directory creation. HGRP v7 / HGRS v4 are current; supported old checkpoint
 reads remain. Historical versions below describe their stage. Production, unsupported

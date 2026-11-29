@@ -1,5 +1,12 @@
 # Atomic ordinary creation (S1-4A)
 
+Current S1-4B adds private symlink/FIFO/device metadata and permitted attribute updates:
+[FILESYSTEM_SPECIAL_OBJECTS.md](FILESYSTEM_SPECIAL_OBJECTS.md) and
+[FILESYSTEM_ATTRIBUTES.md](FILESYSTEM_ATTRIBUTES.md). HGRP v8/HGRS v5 are current;
+earlier version/scope statements below describe their original stage. Ordinary
+record/opcode-58 bytes stay unchanged. Production and later namespace mutations remain disabled.
+
+
 Only empty regular files and ordinary directories are enabled by private `fs_create`
 on the existing uid-owned mode-0600 Unix socket in development/cluster-test. Production
 and legacy network mutation services remain disabled. This is an administrative test

@@ -12,17 +12,18 @@
 #define HG_FS_KEY_HEADER 7u
 #define HG_FS_VALUE_HEADER 16u
 #define HG_FS_MAX_KEY 295u
-#define HG_FS_MAX_VALUE 317u
+#define HG_FS_TARGET_MAX 4095u
+#define HG_FS_MAX_VALUE (118u + HG_FS_TARGET_MAX)
 #define HG_FS_PARENT_PREFIX (HG_FS_KEY_HEADER + HG_FS_OID_BYTES)
 
 enum hg_fs_kind {
     HG_FS_VOLUME = 1, HG_FS_INODE = 2, HG_FS_DENTRY = 3,
     HG_FS_ALIAS = 4, HG_FS_ANCHOR = 5
 };
-/* Only empty regular files and directories have complete v1 inode payloads.
- * Keys are object-type independent; other inode payloads remain unsupported. */
-enum hg_fs_type { HG_FS_REGULAR = 1, HG_FS_DIRECTORY = 2 };
-enum hg_fs_content { HG_FS_CONTENT_NONE = 0, HG_FS_CONTENT_EMPTY = 1 };
+/* Explicit types; regular/directory bytes stay unchanged. Special types have
+ * bounded type-specific payloads and never imply runtime access or CAS content. */
+enum hg_fs_type { HG_FS_REGULAR = 1, HG_FS_DIRECTORY = 2, HG_FS_SYMLINK = 3, HG_FS_FIFO = 4, HG_FS_CHARACTER = 5, HG_FS_BLOCK = 6 };
+enum hg_fs_content { HG_FS_CONTENT_NONE = 0, HG_FS_CONTENT_EMPTY = 1, HG_FS_CONTENT_INLINE_TARGET = 2 };
 struct hg_fs_oid { uint64_t origin_volume_id, inode_id; };
 struct hg_fs_name { uint16_t length; uint8_t bytes[HG_FS_NAME_MAX]; };
 struct hg_fs_time { int64_t seconds; uint32_t nanoseconds; };
@@ -39,6 +40,8 @@ struct hg_fs_inode {
     uint32_t mode, uid, gid; /* mode contains permission/special bits only (07777) */
     uint64_t generation, size, ordinary_links, subdirectories;
     struct hg_fs_time atime, mtime, ctime;
+    uint16_t target_length; uint8_t target[HG_FS_TARGET_MAX];
+    uint32_t device_major, device_minor;
 };
 struct hg_fs_entry {
     struct hg_fs_oid parent, child;
@@ -70,6 +73,8 @@ struct hg_fs_record {
     } u;
 };
 
+bool hg_fs_type_valid(uint8_t);
+int hg_fs_target_validate(const uint8_t *,size_t);
 bool hg_fs_oid_valid(struct hg_fs_oid);
 bool hg_fs_oid_equal(struct hg_fs_oid, struct hg_fs_oid);
 int hg_fs_name_validate(const struct hg_fs_name *);

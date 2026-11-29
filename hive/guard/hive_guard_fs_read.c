@@ -37,7 +37,7 @@ int hg_fs_read_validate(const struct hg_fs_read_request *q)
 {
     if(!q || !q->cluster_id)return -EINVAL;
     switch(q->kind) {
-    case HG_FS_READ_OBJECT:return hg_fs_oid_valid(q->oid)?0:-EINVAL;
+    case HG_FS_READ_LINK:case HG_FS_READ_OBJECT:return hg_fs_oid_valid(q->oid)?0:-EINVAL;
     case HG_FS_READ_VOLUME:return q->volume_id?0:-EINVAL;
     case HG_FS_READ_ANCHOR:return 0;
     case HG_FS_READ_CHILD:return hg_fs_oid_valid(q->oid)?hg_fs_name_validate(&q->name):-EINVAL;
@@ -53,7 +53,7 @@ int hg_fs_read_validate(const struct hg_fs_read_request *q)
 int hg_fs_read_entry_json(const struct hg_fs_basic_entry *e,char *out,size_t capacity)
 {
     if(!e || !out || hg_fs_name_validate(&e->name) || !hg_fs_oid_valid(e->child) ||
-       (e->type!=HG_FS_REGULAR && e->type!=HG_FS_DIRECTORY))return -EINVAL;
+       !hg_fs_type_valid(e->type))return -EINVAL;
     char hex[2*HG_FS_NAME_MAX+1];
     for(unsigned i=0;i<e->name.length;++i)sprintf(hex+2*i,"%02x",e->name.bytes[i]);
     hex[2*e->name.length]=0;
@@ -144,6 +144,8 @@ int hg_fs_read_execute(const struct hg_fs_read_request *q,struct hg_fs_read_resu
     rocksdb_readoptions_t *ro=rocksdb_readoptions_create();if(!ro){rocksdb_release_snapshot(db,snapshot);return -ENOMEM;}
     rocksdb_readoptions_set_snapshot(ro,snapshot);struct hg_fs_read_result result={0};
     switch(q->kind) {
+    case HG_FS_READ_LINK:
+        rc=inode(db,ro,q->oid,&result.record);if(!rc && result.record.u.inode.type!=HG_FS_SYMLINK)rc=-ENOLINK;break;
     case HG_FS_READ_OBJECT:rc=inode(db,ro,q->oid,&result.record);break;
     case HG_FS_READ_VOLUME: {
         struct hg_fs_key k={.kind=HG_FS_VOLUME,.u.volume_id=q->volume_id};rc=record(db,ro,&k,&result.record);

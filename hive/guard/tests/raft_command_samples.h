@@ -58,6 +58,15 @@ static void sample_command(struct RaftCmd *cmd, uint8_t opcode)
     cmd->op_type = opcode;
     uint64_t seed = UINT64_C(0x0102030405060708);
     switch (opcode) {
+    case HG_OP_FS_CREATE_SPECIAL: {
+        struct RaftFsSpecialTxn *t=&cmd->u.fs_special;
+        t->common=(struct RaftFsCreateTxn){.request_length=1,.request="x",.cluster_id=1,.parent={1,11},.type=HG_FS_SYMLINK,.name={.length=1,.bytes="l"},.mode=0777,.created={INT64_MIN,999999999}};
+        t->target_length=3;memcpy(t->target,"../",3);break;
+    }
+    case HG_OP_FS_SETATTR:
+        cmd->u.fs_attr=(struct RaftFsAttrTxn){.request_length=1,.request="x",.cluster_id=1,.oid={UINT64_MAX,UINT64_MAX},.mask=31,
+            .has_expected_generation=1,.expected_generation=UINT64_MAX,.mode=07777,.uid=UINT32_MAX,.gid=UINT32_MAX,
+            .atime={INT64_MIN,999999999},.mtime={INT64_MAX,0},.changed={-1,1}};break;
     case HG_OP_FS_CREATE_OBJECT:
         cmd->u.fs_create.request_length=6;memcpy(cmd->u.fs_create.request,"sample",6);cmd->u.fs_create.cluster_id=1;
         cmd->u.fs_create.parent=(struct hg_fs_oid){UINT64_MAX,11};cmd->u.fs_create.type=HG_FS_DIRECTORY;

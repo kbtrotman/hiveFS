@@ -11,3 +11,7 @@ int hg_meta_txn_fs_create(struct hg_meta_txn *,const struct hg_fs_record *);
  * parent update. Never a generic typed overwrite. Expected parent must match. */
 int hg_meta_txn_fs_create_child(struct hg_meta_txn *,const struct hg_fs_inode *parent,
     const struct hg_fs_inode *child,const struct hg_fs_name *,struct hg_fs_time created);
+
+struct RaftFsAttrTxn;
+/* Attribute-only replacement, preserving all immutable/type payload fields. */
+int hg_meta_txn_fs_setattr(struct hg_meta_txn *,const struct hg_fs_inode *,const struct RaftFsAttrTxn *,bool *,uint64_t *);

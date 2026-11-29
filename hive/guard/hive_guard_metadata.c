@@ -35,6 +35,8 @@ bool hg_mutation_enabled(uint16_t opcode)
 bool hg_mutation_valid(const struct RaftCmd *cmd,uint64_t cluster)
 {
     if(!cmd || !hg_mutation_enabled(cmd->op_type))return false;
+    if(cmd->op_type==HG_OP_FS_CREATE_SPECIAL)return hg_fs_special_command_valid(&cmd->u.fs_special,cluster);
+    if(cmd->op_type==HG_OP_FS_SETATTR)return hg_fs_attr_command_valid(&cmd->u.fs_attr,cluster);
     if(cmd->op_type==HG_OP_FS_CREATE_OBJECT)return hg_fs_create_command_valid(&cmd->u.fs_create,cluster);
     if(cmd->op_type==HG_OP_FS_BOOTSTRAP || cmd->op_type==HG_OP_FS_CREATE_VOLUME)
         return hg_fs_volume_command_valid(&cmd->u.fs_volume,cluster);
@@ -76,8 +78,14 @@ static size_t setting_value(const char *s,uint8_t value[264])
 int hg_mutation_begin(const struct RaftCmd *cmd,struct hg_meta_position position,
                      const void *canonical,size_t length,struct hg_meta_txn **tx)
 {
-    if(cmd->op_type==HG_OP_FS_CREATE_OBJECT) {
-        const struct RaftFsCreateTxn *t=&cmd->u.fs_create;if(!hg_fs_create_command_valid(t,t->cluster_id))return -EOPNOTSUPP;
+    if(cmd->op_type==HG_OP_FS_SETATTR) {
+        const struct RaftFsAttrTxn *t=&cmd->u.fs_attr;if(!hg_fs_attr_command_valid(t,t->cluster_id))return -EOPNOTSUPP;
+        uint8_t scope[10]={'f','a'};for(unsigned i=0;i<8;++i)scope[2+i]=t->cluster_id>>(56-8*i);
+        struct hg_meta_identity id={scope,sizeof(scope),t->request,t->request_length};return hg_meta_txn_begin(position,&id,canonical,length,tx);
+    }
+    if(cmd->op_type==HG_OP_FS_CREATE_OBJECT || cmd->op_type==HG_OP_FS_CREATE_SPECIAL) {
+        const struct RaftFsCreateTxn *t=cmd->op_type==HG_OP_FS_CREATE_OBJECT?&cmd->u.fs_create:&cmd->u.fs_special.common;
+        if(!hg_mutation_valid(cmd,t->cluster_id))return -EOPNOTSUPP;
         uint8_t scope[10]={'f','o'};for(unsigned i=0;i<8;++i)scope[2+i]=t->cluster_id>>(56-8*i);
         struct hg_meta_identity id={scope,sizeof(scope),t->request,t->request_length};
         return hg_meta_txn_begin(position,&id,canonical,length,tx);
@@ -108,7 +116,8 @@ int hg_mutation_begin(const struct RaftCmd *cmd,struct hg_meta_position position
 }
 int hg_mutation_stage(const struct RaftCmd *cmd,struct hg_meta_txn *tx)
 {
-    if(cmd->op_type==HG_OP_FS_CREATE_OBJECT)return hg_fs_create_stage(cmd,tx);
+    if(cmd->op_type==HG_OP_FS_SETATTR)return hg_fs_attr_stage(&cmd->u.fs_attr,tx);
+    if(cmd->op_type==HG_OP_FS_CREATE_OBJECT || cmd->op_type==HG_OP_FS_CREATE_SPECIAL)return hg_fs_create_stage(cmd,tx);
     if(cmd->op_type==HG_OP_FS_BOOTSTRAP || cmd->op_type==HG_OP_FS_CREATE_VOLUME)return hg_fs_volume_stage(cmd,tx);
     if(cmd->op_type==HG_OP_RESERVE_IDS_INTERNAL)return hg_allocation_stage(&cmd->u.allocation,tx,NULL);
     if(cmd->op_type==HG_OP_PUT_SETTING_TXN) {

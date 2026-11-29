@@ -268,3 +268,12 @@ Generic HGFS/NUL permissions stay unchanged. Reserved-root creation remains rest
 `hg_meta_txn_fs_create_child` exposes no arbitrary typed overwrite. Late conflicts
 roll back all provisional data/counter changes; sync WAL, receipts, actual-position,
 idempotency and uncertain-failure behavior reuse the existing transaction engine.
+
+## S1-4B attribute-specific staging
+
+New types reuse existing complete child staging. `hg_meta_txn_fs_setattr` compares exact
+expected inode bytes and constructs only permitted mask-selected attr updates, privilege
+clearing and checked generation/ctime. It has no generic overwrite, counter or namespace
+update. No-op writes controls only; later conflicts discard staged attrs. Same engine,
+mutex, sync WAL, uncertain outcome and actual position semantics apply. See
+[FILESYSTEM_ATTRIBUTES.md](FILESYSTEM_ATTRIBUTES.md).

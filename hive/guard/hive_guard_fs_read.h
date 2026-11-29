@@ -7,7 +7,7 @@
 #define HG_FS_READ_PAGE_JSON 2048u
 #define HG_FS_READ_CURSOR_MAX 361u
 #define HG_FS_READ_RESPONSE 4096u
-enum hg_fs_read_kind {HG_FS_READ_OBJECT=1,HG_FS_READ_VOLUME,HG_FS_READ_ANCHOR,HG_FS_READ_CHILD,HG_FS_READ_PAGE};
+enum hg_fs_read_kind {HG_FS_READ_OBJECT=1,HG_FS_READ_VOLUME,HG_FS_READ_ANCHOR,HG_FS_READ_CHILD,HG_FS_READ_PAGE,HG_FS_READ_LINK};
 struct hg_fs_read_request {
     enum hg_fs_read_kind kind;uint64_t cluster_id,volume_id;struct hg_fs_oid oid;
     uint8_t context[32]; /* server-supplied existing group/store incarnation digest */

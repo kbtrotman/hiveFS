@@ -329,3 +329,12 @@ Initial alias/canonical-parent/relationship-generation and checked parent enumer
 and subdirectory counts are atomic. Stored attrs imply no inherited setgid/umask/ACL
 or principal policy. Foreign relationships, later mutations, final nlink presentation
 and lifetime/content contracts remain separately gated.
+
+## S1-4B additional types and attributes
+
+Private new-type creation shares ordinary parent/allocation/forward/reverse accounting.
+SYMLINK is raw pathname metadata, not a junction, export or followed identity edge;
+FIFO/devices imply no runtime access. Attribute changes preserve namespace edges/type/
+identity/counts and use checked inode generation. Directory attrs invalidate own cursors;
+child attrs preserve parent cursor generation. See
+[FILESYSTEM_ATTRIBUTES.md](FILESYSTEM_ATTRIBUTES.md). Stored attrs are not authorization.

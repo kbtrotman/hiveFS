@@ -31,7 +31,7 @@ cc=${CC:-gcc}
 "$test_build/codec" --vectors > "$test_build/normal-vectors"
 "$test_build/packed" --vectors > "$test_build/packed-vectors"
 cmp "$test_build/normal-vectors" "$test_build/packed-vectors"
-echo 'PASS all 39 message vectors identical with native and packed structure layouts'
+echo 'PASS all 41 message vectors identical with native and packed structure layouts'
 
 # Restore the opcode-9 defect in an isolated copy of the production header and
 # codec; compilation must fail for an opcode assertion/duplicate case, not a

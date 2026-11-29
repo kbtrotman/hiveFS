@@ -790,3 +790,34 @@ int hg_meta_store_validate_counters(uint64_t cluster)
     if(it)rocksdb_iter_destroy(it);
     rocksdb_readoptions_destroy(ro);hg_kv_metadata_unlock();return rc;
 }
+
+int hg_meta_txn_fs_setattr(struct hg_meta_txn *tx,const struct hg_fs_inode *before,
+    const struct RaftFsAttrTxn *t,bool *changed,uint64_t *generation)
+{
+    int rc=ready(tx);if(rc)return rc;
+    if(!before || !t || !changed || !generation || !hg_fs_attr_command_valid(t,t->cluster_id) || !hg_fs_oid_equal(before->oid,t->oid))return failure(tx,-EINVAL);
+    struct hg_fs_record expected={.kind=HG_FS_INODE,.u.inode=*before},after=expected;
+    uint8_t k[HG_FS_MAX_KEY],v[HG_FS_MAX_VALUE],*actual=NULL;size_t kn,vn,n;
+    rc=hg_fs_record_encode(&expected,k,sizeof(k),&kn,v,sizeof(v),&vn);if(rc)return failure(tx,rc);
+    rc=get(tx,k,kn,&actual,&n);if(rc && rc!=-ENOENT)return rc;
+    bool matches=!rc && n==vn && !memcmp(actual,v,vn);free(actual);
+    if(!matches)return conflict(tx,HG_META_EXPECT_VALUE);
+    if(t->has_expected_generation && t->expected_generation!=before->generation){rc=hg_meta_txn_set_result(tx,HG_FS_TARGET_STALE,NULL,0);return rc?rc:1;}
+    if(before->type==HG_FS_SYMLINK && (t->mask & HG_FS_ATTR_MODE) && t->mode!=0777){rc=hg_meta_txn_set_result(tx,HG_FS_ATTRIBUTE_MODE,NULL,0);return rc?rc:1;}
+    struct hg_fs_inode *a=&after.u.inode;
+    if(t->mask & HG_FS_ATTR_MODE)a->mode=t->mode;
+    if(t->mask & HG_FS_ATTR_UID)a->uid=t->uid;
+    if(t->mask & HG_FS_ATTR_GID)a->gid=t->gid;
+    if(t->mask & HG_FS_ATTR_ATIME)a->atime=t->atime;
+    if(t->mask & HG_FS_ATTR_MTIME)a->mtime=t->mtime;
+    /* Conservative stored-bit policy, no principal/inheritance emulation. */
+    if(a->uid!=before->uid || a->gid!=before->gid)a->mode &= ~06000u;
+    bool differs=a->mode!=before->mode || a->uid!=before->uid || a->gid!=before->gid ||
+        !fs_time_equal(a->atime,before->atime) || !fs_time_equal(a->mtime,before->mtime);
+    *generation=before->generation;*changed=differs;
+    if(!differs)return 0;
+    if(before->generation==UINT64_MAX){rc=hg_meta_txn_set_result(tx,HG_FS_GENERATION_EXHAUSTED,NULL,0);return rc?rc:1;}
+    a->generation++;a->ctime=t->changed;
+    rc=hg_fs_record_encode(&after,k,sizeof(k),&kn,v,sizeof(v),&vn);if(rc)return failure(tx,rc);
+    rc=stage(tx,k,kn,v,vn,false);if(!rc)*generation=a->generation;return rc;
+}

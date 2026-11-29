@@ -1,5 +1,12 @@
 # S1-2A portable identity and foundational record codecs
 
+Current S1-4B adds private symlink/FIFO/device metadata and permitted attribute updates:
+[FILESYSTEM_SPECIAL_OBJECTS.md](FILESYSTEM_SPECIAL_OBJECTS.md) and
+[FILESYSTEM_ATTRIBUTES.md](FILESYSTEM_ATTRIBUTES.md). HGRP v8/HGRS v5 are current;
+earlier version/scope statements below describe their original stage. Ordinary
+record/opcode-58 bytes stay unchanged. Production and later namespace mutations remain disabled.
+
+
 Scope: standalone codecs introduced by accepted S1-2A `f58e012b`, based on S1-1
 `28b34664`. S1-3A now uses these unchanged codecs for narrowly authorized logical
 volume/root bootstrap and creation; S1-4A also uses them for private empty-file and
@@ -257,3 +264,11 @@ Exact executed results, warnings and remaining limitations are in
 [FILESYSTEM_CREATION.md](FILESYSTEM_CREATION.md) uses accepted empty-regular/directory
 records and relationship generation 1. Independent parent/child fields, HGFS/HGFR
 bytes and widths are unchanged; opcode-58/HGOR are separate operation encodings.
+
+## S1-4B additive type payloads
+
+[FILESYSTEM_SPECIAL_OBJECTS.md](FILESYSTEM_SPECIAL_OBJECTS.md) gives absolute offsets
+and portable type-specific suffixes. Regular/directory/key bytes remain unchanged;
+HGFR v1 adds type 3/4/5/6 and inline-target state 2. Max value is 4213, not old dentry
+max 317. Nonempty ordinary files remain unsupported. Native/packed independent new
+record goldens and accepted old golden vectors execute together.

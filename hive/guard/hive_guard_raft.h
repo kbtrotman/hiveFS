@@ -369,6 +369,20 @@ struct RaftFsCreateTxn {
     struct hg_fs_oid parent;uint8_t type,has_expected_generation;uint64_t expected_generation;
     struct hg_fs_name name;uint32_t mode,uid,gid;struct hg_fs_time created;
 };
+struct RaftFsSpecialTxn {
+    struct RaftFsCreateTxn common;
+    uint16_t target_length;uint8_t target[HG_FS_TARGET_MAX];uint32_t device_major,device_minor;
+};
+struct RaftFsAttrTxn {
+    uint16_t request_length;uint8_t request[128];uint64_t cluster_id;struct hg_fs_oid oid;
+    uint32_t mask;uint8_t has_expected_generation;uint64_t expected_generation;
+    uint32_t mode,uid,gid;struct hg_fs_time atime,mtime,changed;
+};
+#define HG_FS_ATTR_MODE 1u
+#define HG_FS_ATTR_UID 2u
+#define HG_FS_ATTR_GID 4u
+#define HG_FS_ATTR_ATIME 8u
+#define HG_FS_ATTR_MTIME 16u
 struct RaftCmd {
     uint8_t op_type;
     uint8_t reserved[3];
@@ -388,6 +402,8 @@ struct RaftCmd {
         struct RaftAllocationTxn allocation;
         struct RaftFsVolumeTxn fs_volume;
         struct RaftFsCreateTxn fs_create;
+        struct RaftFsSpecialTxn fs_special;
+        struct RaftFsAttrTxn fs_attr;
         struct RaftClusterCert  cluster_cert;
         struct RaftClusterAudit cluster_audit;
         struct RaftJoinSec join_sec;

@@ -50,3 +50,8 @@ assert 'FS_CREATE_OBJECT' in inventory
 assert 'hg_meta_txn_fs_create_child' in (root/'guard/hive_guard_fs_create.c').read_text()
 assert 'return k[0] &&' in (root/'guard/hive_guard_txn.c').read_text()
 print('PASS ordinary create classified, specialized child/parent staging and generic NUL-key fence retained')
+
+for opcode,owner in [('FS_CREATE_SPECIAL','FILESYSTEM_CREATE_SPECIAL'),('FS_SETATTR','FILESYSTEM_ATTRIBUTES')]:
+    assert f'HG_MUTATION({opcode}, {owner}, 1)' in policy and opcode in inventory
+assert 'hg_meta_txn_fs_setattr' in (root/'guard/hive_guard_txn.c').read_text()
+print('PASS special creation and attribute-only staging classified; raw write ownership and generic key fences unchanged')

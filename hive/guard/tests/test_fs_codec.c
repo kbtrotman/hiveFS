@@ -168,7 +168,7 @@ static void errors(void)
 static void validation(void)
 {
     struct hg_fs_record r=samples[1];
-    r.u.inode.type=3;assert(hg_fs_record_validate(&r)==-EOPNOTSUPP);
+    r.u.inode.type=7;assert(hg_fs_record_validate(&r)==-EOPNOTSUPP);
     r=samples[1];r.u.inode.size=UINT64_MAX;assert(hg_fs_record_validate(&r)==-EOPNOTSUPP);
     r=samples[1];r.u.inode.generation=0;assert(hg_fs_record_validate(&r)==-EINVAL);
     r=samples[1];r.u.inode.parent=(struct hg_fs_oid){1,11};assert(hg_fs_record_validate(&r)==-EINVAL);
@@ -195,7 +195,7 @@ static void validation(void)
     r=samples[6];r.u.anchor.cluster_id=UINT64_MAX;r.u.anchor.generation=UINT64_MAX;
     assert(!hg_fs_record_encode(&r,k,sizeof(k),&kn,v,sizeof(v),&vn));assert(!decode_checked(k,kn,v,vn));
     r=samples[4];r.u.entry.name.length=HG_FS_NAME_MAX;memset(r.u.entry.name.bytes,0xff,HG_FS_NAME_MAX);
-    assert(!hg_fs_record_encode(&r,k,sizeof(k),&kn,v,sizeof(v),&vn));assert(vn==HG_FS_MAX_VALUE && kn==279);
+    assert(!hg_fs_record_encode(&r,k,sizeof(k),&kn,v,sizeof(v),&vn));assert(vn==317 && kn==279);
     assert(!decode_checked(k,kn,v,vn));r.kind=HG_FS_ALIAS;
     assert(!hg_fs_record_encode(&r,k,sizeof(k),&kn,v,sizeof(v),&vn));assert(kn==HG_FS_MAX_KEY);assert(!decode_checked(k,kn,v,vn));
     struct hg_fs_key valid_key={.kind=HG_FS_INODE,.u.inode={1,12}};

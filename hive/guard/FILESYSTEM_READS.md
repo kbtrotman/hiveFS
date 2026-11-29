@@ -1,5 +1,12 @@
 # Authoritative filesystem metadata reads (S1-5A)
 
+Current S1-4B adds private symlink/FIFO/device metadata and permitted attribute updates:
+[FILESYSTEM_SPECIAL_OBJECTS.md](FILESYSTEM_SPECIAL_OBJECTS.md) and
+[FILESYSTEM_ATTRIBUTES.md](FILESYSTEM_ATTRIBUTES.md). HGRP v8/HGRS v5 are current;
+earlier version/scope statements below describe their original stage. Ordinary
+record/opcode-58 bytes stay unchanged. Production and later namespace mutations remain disabled.
+
+
 These S1-5A read implementations and their resource/consistency contracts are unchanged.
 S1-4A now adds private ordinary creation, documented in
 [FILESYSTEM_CREATION.md](FILESYSTEM_CREATION.md), with HGRP v7/HGRS v4 safeguards.
@@ -220,3 +227,12 @@ generation updates; failures/retries preserve generation. Tests cover concurrent
 creates, raw paging and unattached roots without fixture substitution. Eight-entry
 pages and extended refusal remain. Future administrative-versus-client pagination
 and authoritative read-barrier scalability need separate contracts/measurements.
+
+## S1-4B type-aware reads and readlink
+
+Object/child responses include target length or device components where applicable,
+without target bytes. READ_LINK/fs_readlink separately returns exact target bytes by
+OID via the same leader/barrier/snapshot mechanism. Nonsymlink returns ENOLINK; no
+resolution. Basic enumeration keeps one parent get, prefix scan, eight entries and no
+per-entry inode read. Long target retrieval uses only the explicit bounded extension
+in [FILESYSTEM_SPECIAL_OBJECTS.md](FILESYSTEM_SPECIAL_OBJECTS.md); ordinary limits stay.
