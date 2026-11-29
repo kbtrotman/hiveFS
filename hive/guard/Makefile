@@ -155,3 +155,7 @@ test-fs-recovery: $(MAIN)
 .PHONY: test-fs-volume
 test-fs-volume: $(MAIN)
 	bash tests/run_fs_volume_tests.sh
+
+.PHONY: test-fs-read
+test-fs-read: $(MAIN)
+	bash tests/run_fs_read_tests.sh

@@ -271,7 +271,7 @@ int hg_development_run(const struct hg_runtime_config *cfg)
      * departed Raft/fragment peer must not terminate the process via SIGPIPE. */
     struct sigaction ignore={.sa_handler=SIG_IGN};sigemptyset(&ignore.sa_mask);
     sigaction(SIGPIPE,&ignore,NULL);
-    rc = hg_consensus_start(cfg,group?&bootstrap:NULL);
+    rc = hg_consensus_start(cfg,group?&bootstrap:NULL,token);
     if (rc) goto fail;
     if (cfg->initialize) rc = binding(cfg,cfg->data_dir,marker_name,token,true,false,group);
     if (!rc) {

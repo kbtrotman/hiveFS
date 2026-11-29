@@ -167,3 +167,11 @@ S1-5A needs bounded typed reads/cursors and explicit consistency/authorization; 
 needs operation preconditions, checked parent/count/permission/allocation changes and
 empty-object semantics. Neither is authorized here. Existing checkpoint history grows
 indefinitely; 32 MiB/131072-record limits and synchronous export remain future work.
+
+## S1-5A typed read boundary
+
+[FILESYSTEM_READS.md](FILESYSTEM_READS.md) adds bounded leader/barrier-backed global
+object, volume, anchor, child and basic directory reads with one view per operation.
+Generation/context-bound cursors require the future checked generation updates
+specified there. No ordinary namespace mutation, external filesystem API, physical
+lookup or production authorization is enabled. Accepted persistent bytes are unchanged.

@@ -33,7 +33,7 @@ if [[ ${HG_ALLOCATION_TESTS:-0} == 1 ]]; then
 fi
 g++ "${san[@]}" "${objects[@]}" "${bridge[@]}" "${libs[@]}" "${mysql_libs[@]}" -o "$build/guard"
 g++ "${san[@]}" "${objects[@]}" "${bridge[@]}" "$build/faults.o" \
-    -Wl,--wrap=hg_consensus_event -Wl,--wrap=rocksdb_write -Wl,--export-dynamic-symbol=uv_fs_unlink -Wl,--export-dynamic-symbol=uv_fs_write \
+    -Wl,--wrap=hg_consensus_event -Wl,--wrap=rocksdb_write -Wl,--wrap=rocksdb_get_pinned -Wl,--wrap=rocksdb_pinnableslice_value -Wl,--export-dynamic-symbol=uv_fs_unlink -Wl,--export-dynamic-symbol=uv_fs_write \
     "${libs[@]}" "${mysql_libs[@]}" -o "$build/fault_guard"
 if [[ ${HG_MUTATION_FENCES:-0} == 1 ]]; then
     without_main=()

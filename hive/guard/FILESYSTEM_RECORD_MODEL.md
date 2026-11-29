@@ -258,3 +258,11 @@ bootstrap and independent additional logical volumes with atomic reserved roots.
 Root generations/attributes, typed staging, request results and old-history/checkpoint
 safeguards are documented there. The accepted record bytes and graph invariants are
 unchanged. No ordinary namespace mutations or advanced volume policy is enabled.
+
+## S1-5A typed read boundary
+
+[FILESYSTEM_READS.md](FILESYSTEM_READS.md) adds bounded leader/barrier-backed global
+object, volume, anchor, child and basic directory reads with one view per operation.
+Generation/context-bound cursors require the future checked generation updates
+specified there. No ordinary namespace mutation, external filesystem API, physical
+lookup or production authorization is enabled. Accepted persistent bytes are unchanged.

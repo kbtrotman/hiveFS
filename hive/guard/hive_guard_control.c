@@ -3,6 +3,7 @@
 #include "hive_guard_consensus.h"
 #include "hive_guard_metadata.h"
 #include "hive_guard_fs_volume.h"
+#include "hive_guard_fs_read_control.h"
 #include "hive_guard_kv.h"
 #include "../common/hive_common_config.h"
 #include <inttypes.h>
@@ -119,6 +120,9 @@ void hg_guard_control_request(const struct hg_runtime_config *cfg, const char *i
             snprintf(response,4096,"{\"status\":0,\"checkpoint_requested\":true,\"index\":%"PRIu64"}",index);
             hive_config_free(root);return;
         }
+    } else if(!rc && hg_fs_read_control_operation(op)) {
+        rc=hg_fs_read_control_request(cfg,root,response);
+        if(!rc){hive_config_free(root);return;}
     } else if(!rc && op && (!strcmp(op,"fs_bootstrap") || !strcmp(op,"fs_volume_create"))) {
         struct RaftCmd cmd={0};rc=volume_request(cfg,root,!strcmp(op,"fs_bootstrap"),&cmd);
         if(!rc) {

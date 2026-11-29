@@ -6,7 +6,7 @@
 #include <rocksdb/c.h>
 #include <signal.h>
 #include <unistd.h>
-static bool armed;
+static bool armed,fs_read_active;
 static const char *file_setting(const char *environment,char *value,size_t capacity)
 {
     const char *path=getenv(environment);if(!path)return NULL;
@@ -20,6 +20,11 @@ void __wrap_hg_consensus_event(const char *phase, uint64_t index, uint64_t store
                               uint64_t committed, uint64_t applied)
 {
     __real_hg_consensus_event(phase,index,stored,committed,applied);
+    if(!strcmp(phase,"fs_read_barrier")) {
+        fs_read_active=true;
+        if(getenv("HG_TEST_FS_READ_DELAY"))usleep(500000);
+    }
+    if(!strcmp(phase,"fs_read_complete"))fs_read_active=false;
     if (!strcmp(phase,"before_proposal") || !strcmp(phase,"committed_before_apply") ||
         !strcmp(phase,"snapshot_before_capture") || !strcmp(phase,"snapshot_before_install")) armed = true;
     char setting[80];const char *fail=file_setting("HG_TEST_CRASH_PHASE_FILE",setting,sizeof(setting));
@@ -74,4 +79,20 @@ int uv_fs_write(uv_loop_t *loop,uv_fs_t *request,uv_file fd,const uv_buf_t buffe
         kill(getpid(),SIGKILL);
     }
     return real_write(loop,request,fd,buffers,count,offset,callback);
+}
+
+/* Read-only failure injection; no test switch exists in the normal guard. */
+rocksdb_pinnableslice_t *__real_rocksdb_get_pinned(rocksdb_t *,const rocksdb_readoptions_t *,const char *,size_t,char **);
+rocksdb_pinnableslice_t *__wrap_rocksdb_get_pinned(rocksdb_t *db,const rocksdb_readoptions_t *ro,const char *key,size_t n,char **error)
+{
+    const char *fault=getenv("HG_TEST_FS_READ_FAILURE");
+    if(fs_read_active && fault && !strcmp(fault,"io")){*error=strdup("injected RocksDB read I/O failure");return NULL;}
+    return __real_rocksdb_get_pinned(db,ro,key,n,error);
+}
+const char *__real_rocksdb_pinnableslice_value(const rocksdb_pinnableslice_t *,size_t *);
+const char *__wrap_rocksdb_pinnableslice_value(const rocksdb_pinnableslice_t *slice,size_t *length)
+{
+    const char *fault=getenv("HG_TEST_FS_READ_FAILURE");
+    if(fs_read_active && fault && !strcmp(fault,"corrupt")){*length=3;return "bad";}
+    return __real_rocksdb_pinnableslice_value(slice,length);
 }

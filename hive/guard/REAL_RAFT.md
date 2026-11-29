@@ -209,3 +209,11 @@ not destructive media loss or a power-cut guarantee on an arbitrary filesystem.
 settings and adds conditional multi-key transactions. The [mutation inventory](MUTATION_INVENTORY.md)
 records disabled filesystem and SQL/security paths; no namespace or legacy SQL
 ownership conversion is implied. Development v1 stores retain their format.
+
+## S1-5A authoritative reads
+
+`hg_consensus_read_fs` reuses the existing refcounted request/barrier path, checks
+leadership/term and actual applied barrier positions, then reads one RocksDB view.
+Corruption/storage read errors fail-stop; timeouts retain callback ownership. The
+existing validated store binding/group manifest supplies cursor incarnation context
+at startup without a persistent format change. See [FILESYSTEM_READS.md](FILESYSTEM_READS.md).

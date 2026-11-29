@@ -181,3 +181,11 @@ inode and anchor records with absence checks. No additional raw RocksDB write ow
 is introduced. No SQL/legacy inode, namespace/content publication or reclamation route
 is enabled. Administrative permission is the existing private uid-owned Unix socket,
 not production authorization. No caller supplies a volume identity or placement.
+
+## S1-5A reads (no mutation reclassification)
+
+Private fs_object_get/fs_volume_get/fs_anchor_get/fs_child_get/fs_dir_list dispatch
+only typed metadata requests through hg_consensus_read_fs and the existing real
+barrier, then one existing-store snapshot. No raw key/SQL/physical lookup or new
+mutation opcode/write sink is introduced. All 38 HGRC dispositions and legacy fences
+remain unchanged; reads do not advance durable metadata application or namespace state.

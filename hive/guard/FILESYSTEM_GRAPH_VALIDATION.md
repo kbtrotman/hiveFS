@@ -153,3 +153,11 @@ Checkpoint adoption is not authorization to enable those operations or productio
 S1-3A now implements those narrow creation/staging/history gates; see
 [FILESYSTEM_BOOTSTRAP.md](FILESYSTEM_BOOTSTRAP.md). Ordinary object creation, lookup,
 retained lifecycle and all later operation/policy approvals remain separate work.
+
+## S1-5A typed read boundary
+
+[FILESYSTEM_READS.md](FILESYSTEM_READS.md) adds bounded leader/barrier-backed global
+object, volume, anchor, child and basic directory reads with one view per operation.
+Generation/context-bound cursors require the future checked generation updates
+specified there. No ordinary namespace mutation, external filesystem API, physical
+lookup or production authorization is enabled. Accepted persistent bytes are unchanged.

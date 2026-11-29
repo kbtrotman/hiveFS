@@ -1,10 +1,10 @@
 # Stage 1 roadmap after S1-1 architectural review
 
-S1-1, S1-2A `f58e012b` and S1-2B `c95fd628` are accepted.
-**S1-3A atomic governance/volume/root creation only is authorized.** S1-5A and
-S1-4A require explicit approval. No ordinary object writer, external filesystem RPC,
-migration or client change is activated. Stage 0 base is `939e965b`; production
-remains disabled. [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md) remains in force.
+S1-1 through S1-3A `c60d2d85` are accepted. **S1-5A authoritative typed reads only
+is authorized.** S1-4A and later mutations require explicit approval. The existing
+S1-3A administrative volume/root creation subset stays unchanged. No ordinary object
+writer, general filesystem RPC, migration or client change is activated. Production
+remains disabled; [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md) remains in force.
 
 Review entry point: [S1_1_REVIEW.md](S1_1_REVIEW.md), with consolidated D01–D16
 approval decisions. Findings, proposals and unknown dataset facts are separated in
@@ -131,3 +131,11 @@ volume/root creation, documented below. Generic NUL-key writes remain blocked.
 describe the explicit administrative creation subset and HGRP v6/HGRS v3 safeguards.
 This is not ordinary file/directory creation or advanced volume administration.
 Stop before S1-5A/S1-4A; neither planning nor this implementation authorizes them.
+
+## S1-5A stop boundary
+
+[S1_5A_RESULTS.md](S1_5A_RESULTS.md) and [FILESYSTEM_READS.md](FILESYSTEM_READS.md)
+describe implemented point reads, bounded basic enumeration, cursor/consistency and
+future generation obligations. S1-4A must separately approve ordinary create permissions,
+parent/name/generation/count updates and typed staging. No such writer is activated.
+Do not begin S1-4A without explicit authorization.

@@ -5,6 +5,7 @@
 #include "hive_guard_raft_snapshot.h"
 #include "hive_guard_kv.h"
 #include <raft.h>
+#include <openssl/evp.h>
 #include <raft/uv.h>
 #include <pthread.h>
 #include <limits.h>
@@ -18,6 +19,7 @@ struct job {
     struct raft_apply proposal;
     struct raft_barrier barrier;
     struct hg_meta_result result;
+    struct hg_fs_read_request fs_query;struct hg_fs_read_result fs_result;uint64_t read_term;
     uint8_t *command;size_t command_length;
     char key[HG_CLUSTER_SETTING_KEY_MAX],value[HG_CLUSTER_SETTING_VALUE_MAX];
     bool submitted,done,result_ready,checkpoint;int status;unsigned references;
@@ -28,6 +30,7 @@ static struct {
     pthread_t thread;pthread_mutex_t mutex;pthread_cond_t changed;
     struct hg_consensus_status status;
     uint64_t cluster,node,recovery_index,leader_ready_term,barrier_term;
+    uint8_t read_context[32];
     struct raft_barrier startup_barrier;
     struct hg_raft_member_config members[HG_CONFIG_MAX_MEMBERS];size_t member_count;
     char address[HG_CONFIG_ADDRESS_SIZE],data_dir[HG_CONFIG_PATH_SIZE];
@@ -89,7 +92,7 @@ static _Noreturn void fatal(const char *reason, int rc, uint64_t index)
     fprintf(stderr, "hive_guard: unrecoverable metadata application: %s (%d); "
             "stopping without success; restart must recover the committed Raft log\n", reason, rc);
     event("application_failed", index);
-    if(index<=c.raft.commit_index && index<=c.raft.last_stored && failure_record(true,index)) fprintf(stderr,"hive_guard: could not persist local application failure diagnostic; exit 74 must remain visible to supervisor\n");
+    if(index && index<=c.raft.commit_index && index<=c.raft.last_stored && failure_record(true,index)) fprintf(stderr,"hive_guard: could not persist local application failure diagnostic; exit 74 must remain visible to supervisor\n");
     /* 0.22.1's legacy I/O callbacks do not consistently propagate FSM errors.
      * Fail-stop before returning: libraft cannot advance last_applied or invoke
      * a success callback. The durable log is retained and re-applied on restart. */
@@ -350,7 +353,17 @@ static void read_barrier_done(struct raft_barrier *req,int status)
 {
     struct job *job=req->data;
     int rc=raft_status(status);
-    if(!rc && job->checkpoint)hg_raft_snapshot_request();
+    if(!rc && job->fs_query.kind) {
+        if(raft_state(&c.raft)!=RAFT_LEADER || c.raft.current_term!=job->read_term)rc=-EAGAIN;
+        else if(c.raft.last_applied<req->index || c.raft.commit_index<req->index)
+            fatal("filesystem read barrier position",-EUCLEAN,0);
+        else {
+            event("fs_read_barrier",req->index);
+            rc=hg_fs_read_execute(&job->fs_query,&job->fs_result);
+            if(rc==-EUCLEAN || rc==-EIO)fatal("authoritative filesystem read integrity/storage",rc,0);
+            event("fs_read_complete",req->index);
+        }
+    } else if(!rc && job->checkpoint)hg_raft_snapshot_request();
     else if(!rc)rc=hg_consensus_read_local_setting(job->key,job->value);
     finish(job,rc);
 }
@@ -400,7 +413,7 @@ static void tick(uv_timer_t *timer)
         int rc=raft_apply(&c.raft,&job->proposal,&buf,1,applied);
         if(rc)fatal("Raft proposal failure; buffer ownership uncertain",rc,job->proposal.index);
     } else {
-        job->barrier.data=job;
+        job->barrier.data=job;job->read_term=c.raft.current_term;
         int rc=raft_barrier(&c.raft,&job->barrier,read_barrier_done);
         if(rc)finish(job,raft_status(rc));
     }
@@ -416,12 +429,15 @@ static int member_order(const void *a,const void *b)
     uint64_t x=((const struct hg_raft_member_config *)a)->id,y=((const struct hg_raft_member_config *)b)->id;
     return (x>y)-(x<y);
 }
-int hg_consensus_start(const struct hg_runtime_config *cfg,const struct hg_cluster_bootstrap *bootstrap)
+int hg_consensus_start(const struct hg_runtime_config *cfg,const struct hg_cluster_bootstrap *bootstrap,const uint8_t store_token[32])
 {
-    if(!cfg || cfg->mode==HG_MODE_PRODUCTION || c.raft_initialized ||
+    if(!cfg || !store_token || cfg->mode==HG_MODE_PRODUCTION || c.raft_initialized ||
         (cfg->mode==HG_MODE_CLUSTER_TEST && !bootstrap))return -EOPNOTSUPP;
     const struct hg_raft_member_config *self=hg_raft_self(cfg);
     if(!self)return -EINVAL;
+    const char domain[]="HGFS.read.context.v1";uint8_t material[sizeof(domain)-1+32];unsigned digest_length;
+    memcpy(material,domain,sizeof(domain)-1);memcpy(material+sizeof(domain)-1,bootstrap?bootstrap->digest:store_token,32);
+    if(!EVP_Digest(material,sizeof(material),c.read_context,&digest_length,EVP_sha256(),NULL) || digest_length!=32)return -EIO;
     c.cluster=cfg->cluster_id;c.node=cfg->node_id;c.request_timeout=cfg->raft_request_timeout_ms;
     strcpy(c.address,self->address);strcpy(c.data_dir,cfg->data_dir);
     c.member_count=cfg->raft_count;memcpy(c.members,cfg->raft,cfg->raft_count*sizeof(*c.members));
@@ -535,4 +551,16 @@ int hg_consensus_checkpoint(uint64_t *index)
     job->checkpoint=true;int rc=execute(job);
     pthread_mutex_lock(&c.mutex);if(!rc && index)*index=job->barrier.index;
     release(job);pthread_mutex_unlock(&c.mutex);return rc;
+}
+
+int hg_consensus_read_fs(const struct hg_fs_read_request *query,struct hg_fs_read_result *out)
+{
+    if(!out || !query)return -EINVAL;
+    struct hg_fs_read_request checked=*query;memcpy(checked.context,c.read_context,32);
+    int rc=hg_fs_read_validate(&checked);if(rc)return rc;
+    if(query->cluster_id!=c.cluster)return -EXDEV;
+    struct job *job=calloc(1,sizeof(*job));if(!job)return -ENOMEM;
+    job->fs_query=checked;rc=execute(job);
+    pthread_mutex_lock(&c.mutex);if(!rc)*out=job->fs_result;release(job);
+    pthread_mutex_unlock(&c.mutex);return rc;
 }

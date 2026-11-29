@@ -319,3 +319,26 @@ isolated, then upgraded/catches up. `HG_STAGE0_BINARY` / `HG_S12B_BINARY` can su
 known older builds; otherwise the runner git-archives the exact accepted commits in
 /tmp. Libraries/consensus are real; no production fixture mutation interface is added.
 See [../S1_3A_RESULTS.md](../S1_3A_RESULTS.md) for actual final counts/limitations.
+
+## S1-5A authoritative typed read tests
+
+```sh
+make -C hive/guard test-fs-read
+SANITIZE=1 make -C hive/guard test-fs-read
+```
+
+The unit suite uses real RocksDB fixtures, pinned-get/snapshot/iterator counters,
+consistent multi-record reads across a deliberately interleaved fixture update,
+raw/max names, exact-page and byte limits, generation/context cursors and malformed
+record/storage distinctions. A 10000-entry directory yields 1250 pages with exactly
+one inode get and <=9 iterator advances per page; no long-lived snapshot remains.
+
+Process tests distinguish real authoritative volume/root creation from explicitly
+seeded nonempty fixtures. They cover leader/follower/quorum behavior, read deadlines
+and late callback cleanup, fail-stop I/O/corrupt-value injection, restart/checkpoint,
+learner/voter catch-up and eligible leader transition, concurrent supported creates,
+raw fixture pages, same-group cross-leader cursors and fresh-group refusal despite
+reused numeric IDs. Standalone offline fixture editing is never linked into a guard;
+normal binaries have no fixture writer or ordinary namespace mutation endpoint.
+Existing full normal/sanitizer regressions remain separate required gates. See
+[../S1_5A_RESULTS.md](../S1_5A_RESULTS.md) for actual counts and limitations.
