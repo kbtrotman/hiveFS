@@ -60,10 +60,10 @@ int main(int argc,char **argv)
     for(size_t i=0;i<sizeof(sample_opcodes);++i) {
         struct RaftCmd cmd;sample_command(&cmd,sample_opcodes[i]);
         assert(hg_mutation_class(cmd.op_type));
-        if(hg_mutation_enabled(cmd.op_type)) {++supported;assert(cmd.op_type==53 || cmd.op_type==54 || cmd.op_type==55 || cmd.op_type==56 || cmd.op_type==57 || cmd.op_type==58 || cmd.op_type==59 || cmd.op_type==60);}
+        if(hg_mutation_enabled(cmd.op_type)) {++supported;assert(cmd.op_type==53 || cmd.op_type==54 || cmd.op_type==55 || cmd.op_type==56 || cmd.op_type==57 || cmd.op_type==58 || cmd.op_type==59 || cmd.op_type==60 || cmd.op_type==61 || cmd.op_type==62);}
         else {struct hg_meta_result result;assert(hg_consensus_submit(&cmd,&result,NULL)==-EOPNOTSUPP);}
     }
-    assert(supported==8 && !hg_mutation_enabled(255) && !hg_mutation_class(255));
+    assert(supported==10 && !hg_mutation_enabled(255) && !hg_mutation_class(255));
     assert(hg_kv_init(argv[1])==0 && hg_meta_store_initialize()==0);
     uint8_t before[32],after[32];struct hg_meta_position pos;
     assert(hg_meta_store_digest(before,&pos)==0);

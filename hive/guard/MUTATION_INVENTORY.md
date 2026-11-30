@@ -209,3 +209,12 @@ adds a raw write owner, SQL path or generic typed overwrite. Symlink readlink is
 leader/barrier typed read, not a mutation; extended control frames admit only special
 create/readlink. Runtime devices/FIFO/socket use, traversal/content and all later
 namespace mutation routes remain disabled.
+
+## S1-6A complete ordinary namespace commands
+
+FS_LINK (61) and FS_RENAME (62) enter the real consensus path, common fn request domain,
+namespace planner and one hg_meta_txn_fs_namespace transaction. The engine itself
+obtains the complete bounded plan, verifies every exact before/absence and stages
+all relationships/inodes/parents together. No caller-supplied plan, generic typed
+overwrite/delete or independent unlink operation exists. No new raw SQL/KV owner,
+allocation, content, physical routing or later mutation endpoint is enabled.

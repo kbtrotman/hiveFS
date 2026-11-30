@@ -338,3 +338,13 @@ FIFO/devices imply no runtime access. Attribute changes preserve namespace edges
 identity/counts and use checked inode generation. Directory attrs invalidate own cursors;
 child attrs preserve parent cursor generation. See
 [FILESYSTEM_ATTRIBUTES.md](FILESYSTEM_ATTRIBUTES.md). Stored attrs are not authorization.
+
+## S1-6A ordinary relationship mutation
+
+[FILESYSTEM_NAMESPACE_MUTATIONS.md](FILESYSTEM_NAMESPACE_MUTATIONS.md) implements only
+same-origin nondirectory hard link and non-overwriting rename/move. Relationship
+continuity increments on rename; new edges start 1. Generation alone is not key-incarnation
+proof: stale-sensitive callers bind parent and child identity/generation conditions.
+No-op same relationship/same nondirectory inode preserves all names/data; replacement
+and retained-unlink remain unapproved. Canonical directory ancestry is checked with
+constant-memory bounded linear traversal; no descendants rekey or extra identity.

@@ -1,9 +1,9 @@
 # Stage 1 roadmap after S1-1 architectural review
 
-S1-1 through S1-4A 0186fc3d are accepted. **S1-4B only is authorized:** private
-additional-type creation, readlink and permitted atomic attributes. Later namespace
-mutations, general client RPC, content, migration and production need separate approval.
-[PRODUCTION_READINESS.md](PRODUCTION_READINESS.md) remains in force.
+S1-1 through S1-4B 90b266bb are accepted. **S1-6A only is authorized:** private
+ordinary hard links and non-overwriting rename/move. Replacement, unlink/rmdir and
+retained lifecycle require separate S1-7A approval. Production remains disabled under
+[PRODUCTION_READINESS.md](PRODUCTION_READINESS.md).
 
 Review entry point: [S1_1_REVIEW.md](S1_1_REVIEW.md), with consolidated D01–D16
 approval decisions. Findings, proposals and unknown dataset facts are separated in
@@ -148,7 +148,7 @@ review. S1-4B type/attribute and S1-6A rename/link/count/cycle/overwrite contrac
 pending and unapproved. Add administrative-versus-client pagination and authoritative
 per-read-barrier scalability to the existing capacity/authorization/content backlog.
 
-## S1-4B stop boundary
+## Historical S1-4B stop boundary
 
 Accepted S1-4A 0186fc3d is the base. Private symlink/FIFO/device creation, readlink and
 permitted atomic attrs are implemented under
@@ -157,3 +157,11 @@ permitted atomic attrs are implemented under
 [S1_4B_RESULTS.md](S1_4B_RESULTS.md). Stop before S1-6A. Rename/link/cycle/overwrite/root
 mutation contracts, content/truncation, target replacement/traversal, runtime devices/
 FIFO/sockets, external auth/ACL/security and client representability remain unapproved.
+
+## S1-6A stop boundary
+
+Accepted S1-4B 90b266bb is the base. Private hard links and restricted non-overwriting
+rename/move are implemented under [FILESYSTEM_NAMESPACE_MUTATIONS.md](FILESYSTEM_NAMESPACE_MUTATIONS.md).
+Review [S1_6A_RESULTS.md](S1_6A_RESULTS.md). Stop before S1-7A. Retained-unlink/open/version/
+snapshot lifetime must be resolved before destination replacement, unlink/rmdir or final
+reclamation. Cross-volume/views/security/content/client integration remain separate.

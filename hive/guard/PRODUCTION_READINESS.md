@@ -111,3 +111,13 @@ No runtime devices/FIFO/sockets, content, external principal enforcement or prod
 activation is delivered. The marked 12288-byte control extension is limited to two
 private operations, not a general client protocol. Existing read/checkpoint scalability
 and retention blockers remain. See [FILESYSTEM_SPECIAL_OBJECTS.md](FILESYSTEM_SPECIAL_OBJECTS.md).
+
+## S1-6A ancestry latency and memory backlog
+
+The linear constant-memory ancestor walk preserves 40000-depth accepted graphs, but
+up to 524288 keyed reads can block serialized FSM/event-loop work on slow storage.
+Measure tail latency, election/deadline behavior and scheduling before production;
+no synthetic success/partial transactions are permitted. S1-4B decoded inode 4248,
+command 6080 and new fixed plan 59704 bytes are future client-cache/concurrency budget
+concerns; this assignment does not optimize them. Replacement/unlink require S1-7A
+retained lifetime contracts. See [FILESYSTEM_NAMESPACE_MUTATIONS.md](FILESYSTEM_NAMESPACE_MUTATIONS.md).

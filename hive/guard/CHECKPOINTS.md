@@ -1,5 +1,11 @@
 # Raft metadata checkpoints (Stage 0 Commit 7, extended in S1-2B)
 
+Current S1-6A private link/non-overwriting rename is documented in
+[FILESYSTEM_NAMESPACE_MUTATIONS.md](FILESYSTEM_NAMESPACE_MUTATIONS.md). HGRP v9/HGRS v6
+are current; prior version/scope descriptions below refer to their original stage.
+Existing command/record bytes stay unchanged. Replacement, unlink/lifecycle and production remain disabled.
+
+
 Current S1-4B adds private symlink/FIFO/device metadata and permitted attribute updates:
 [FILESYSTEM_SPECIAL_OBJECTS.md](FILESYSTEM_SPECIAL_OBJECTS.md) and
 [FILESYSTEM_ATTRIBUTES.md](FILESYSTEM_ATTRIBUTES.md). HGRP v8/HGRS v5 are current;

@@ -152,10 +152,10 @@ class ClusterSnapshots(Cluster):
         address=f'127.0.0.1:{self.ports[leader][2]}'.encode()+b'\0';address+=b'\0'*(-len(address)%8)
         native=struct.pack('<QQQ',self.network.native_protocol,leader,len(address))+address
         digest=hashlib.sha256((self.root/'cluster.manifest').read_bytes()).digest()
-        for version in (1,2,3,4,5,6,7):
+        for version in (1,2,3,4,5,6,7,8):
             with socket.create_connection(('127.0.0.2',self.ports[target][2]),timeout=3) as peer:
                 peer.sendall(native+b'HGRP'+struct.pack('!HH',version,0)+digest)
-                self.assertEqual(exact(peer,40)[:8],b'HGRP\0\10\0\0')
+                self.assertEqual(exact(peer,40)[:8],b'HGRP\0\11\0\0')
                 try:self.assertEqual(peer.recv(1),b'')
                 except ConnectionResetError:pass
         self.assertEqual(self.rpc(leader,'snapshot')['status'],-95)

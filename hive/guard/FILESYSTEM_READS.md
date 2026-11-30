@@ -1,5 +1,11 @@
 # Authoritative filesystem metadata reads (S1-5A)
 
+Current S1-6A private link/non-overwriting rename is documented in
+[FILESYSTEM_NAMESPACE_MUTATIONS.md](FILESYSTEM_NAMESPACE_MUTATIONS.md). HGRP v9/HGRS v6
+are current; prior version/scope descriptions below refer to their original stage.
+Existing command/record bytes stay unchanged. Replacement, unlink/lifecycle and production remain disabled.
+
+
 Current S1-4B adds private symlink/FIFO/device metadata and permitted attribute updates:
 [FILESYSTEM_SPECIAL_OBJECTS.md](FILESYSTEM_SPECIAL_OBJECTS.md) and
 [FILESYSTEM_ATTRIBUTES.md](FILESYSTEM_ATTRIBUTES.md). HGRP v8/HGRS v5 are current;
@@ -236,3 +242,12 @@ OID via the same leader/barrier/snapshot mechanism. Nonsymlink returns ENOLINK; 
 resolution. Basic enumeration keeps one parent get, prefix scan, eight entries and no
 per-entry inode read. Long target retrieval uses only the explicit bounded extension
 in [FILESYSTEM_SPECIAL_OBJECTS.md](FILESYSTEM_SPECIAL_OBJECTS.md); ordinary limits stay.
+
+## S1-6A cursor effects
+
+Link invalidates destination parent; actual rename invalidates one/two parents and
+conservatively the moved directory itself. Failures/no-ops/retries do not repeat bumps;
+unrelated directory cursors remain valid. One consistent page never exposes provisional
+source removal/destination insertion. Frames/page sizes and read implementations stay
+unchanged. [FILESYSTEM_NAMESPACE_MUTATIONS.md](FILESYSTEM_NAMESPACE_MUTATIONS.md) documents
+child-OID/parent/child-generation guards for stale-sensitive ordinary relationships.

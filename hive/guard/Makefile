@@ -167,3 +167,7 @@ test-fs-create: $(MAIN)
 .PHONY: test-fs-special
 test-fs-special: $(MAIN)
 	bash tests/run_fs_special_tests.sh
+
+.PHONY: test-fs-namespace
+test-fs-namespace: $(MAIN)
+	bash tests/run_fs_namespace_tests.sh

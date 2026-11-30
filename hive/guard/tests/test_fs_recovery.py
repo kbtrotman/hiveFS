@@ -37,7 +37,7 @@ class FilesystemRecovery(single.RealRaft):
         self.start();self.assertEqual(self.get()['value'],'original');self.assertEqual(self.get('old.tail')['value'],'retained')
         retry=self.put();self.assertTrue(retry['replayed']);self.assertEqual(retry['original_index'],first['index'])
         self.put('new-tail','new.tail','new');self.checkpoint();self.stop()
-        self.assertTrue(any(b'HGRS\0\5\0\0' in p.read_bytes() for p in (self.data/'hive_guard_raft').glob('snapshot-*')))
+        self.assertTrue(any(b'HGRS\0\6\0\0' in p.read_bytes() for p in (self.data/'hive_guard_raft').glob('snapshot-*')))
         old=subprocess.run([OLD,f'--config={self.path}'],capture_output=True,timeout=10)
         self.assertNotEqual(old.returncode,0);self.assertIn(b'recovery refused',old.stderr)
         self.start();self.assertEqual(self.get('new.tail')['value'],'new');self.stop()

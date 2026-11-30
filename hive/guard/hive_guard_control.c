@@ -5,6 +5,7 @@
 #include "hive_guard_fs_volume.h"
 #include "hive_guard_fs_create.h"
 #include "hive_guard_fs_read_control.h"
+#include "hive_guard_fs_namespace_control.h"
 #include "hive_guard_kv.h"
 #include "../common/hive_common_config.h"
 #include <inttypes.h>
@@ -255,6 +256,8 @@ void hg_guard_control_request(const struct hg_runtime_config *cfg, const char *i
             snprintf(response,4096,"{\"status\":0,\"checkpoint_requested\":true,\"index\":%"PRIu64"}",index);
             hive_config_free(root);return;
         }
+    } else if(!rc && hg_fs_namespace_control_operation(op)) {
+        rc=hg_fs_namespace_control_request(cfg,root,response);if(!rc){hive_config_free(root);return;}
     } else if(!rc && op && !strcmp(op,"fs_readlink")) {
         rc=readlink_control(cfg,root,response,4096);if(!rc){hive_config_free(root);return;}
     } else if(!rc && op && !strcmp(op,"fs_setattr")) {

@@ -58,6 +58,13 @@ static void sample_command(struct RaftCmd *cmd, uint8_t opcode)
     cmd->op_type = opcode;
     uint64_t seed = UINT64_C(0x0102030405060708);
     switch (opcode) {
+    case HG_OP_FS_LINK:
+        cmd->u.fs_link=(struct RaftFsLinkTxn){.request_length=1,.request="x",.cluster_id=1,.target={1,12},.parent={1,11},.name={.length=1,.bytes="l"},
+            .conditions=3,.expected_target=UINT64_MAX,.expected_parent=1,.changed={INT64_MIN,999999999}};break;
+    case HG_OP_FS_RENAME:
+        cmd->u.fs_rename=(struct RaftFsRenameTxn){.request_length=1,.request="x",.cluster_id=1,.source_parent={1,11},.destination_parent={2,12},
+            .source_name={.length=1,.bytes="a"},.destination_name={.length=1,.bytes="b"},.conditions=15,
+            .expected_source_parent=1,.expected_destination_parent=2,.expected_child={1,13},.expected_child_generation=UINT64_MAX,.changed={INT64_MAX,0}};break;
     case HG_OP_FS_CREATE_SPECIAL: {
         struct RaftFsSpecialTxn *t=&cmd->u.fs_special;
         t->common=(struct RaftFsCreateTxn){.request_length=1,.request="x",.cluster_id=1,.parent={1,11},.type=HG_FS_SYMLINK,.name={.length=1,.bytes="l"},.mode=0777,.created={INT64_MIN,999999999}};

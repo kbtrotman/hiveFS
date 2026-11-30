@@ -280,3 +280,11 @@ or lifecycle record. Codec/graph implementations and validations remain unchange
 and portable u32 device components to existing type-independent composite inode keys.
 No manifest/CAS/placement/extra identity or graph edge is inferred. Attribute-only
 staging preserves immutable/type payload fields; no generic replacement is exposed.
+
+## S1-6A graph-preserving transactions
+
+Link adds edge pair and updates target/parent; rename removes source pair/inserts
+destination pair and updates child/parent(s) in one existing transaction. Inode identity,
+payload and counts follow [FILESYSTEM_NAMESPACE_MUTATIONS.md](FILESYSTEM_NAMESPACE_MUTATIONS.md).
+No new record family, allocation/tombstone, generic overwrite/delete or independent
+unlink path exists. Multiple aliases survive existing graph-aware checkpoints/recovery.

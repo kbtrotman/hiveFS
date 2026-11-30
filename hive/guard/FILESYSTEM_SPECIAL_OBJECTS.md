@@ -1,5 +1,11 @@
 # Special-object metadata (S1-4B)
 
+Current S1-6A private link/non-overwriting rename is documented in
+[FILESYSTEM_NAMESPACE_MUTATIONS.md](FILESYSTEM_NAMESPACE_MUTATIONS.md). HGRP v9/HGRS v6
+are current; prior version/scope descriptions below refer to their original stage.
+Existing command/record bytes stay unchanged. Replacement, unlink/lifecycle and production remain disabled.
+
+
 Private administrative creation now supports symlink (3), FIFO (4), character-device
 (5) and block-device (6), in addition to accepted empty regular (1) and directory (2).
 Hard links are relationships, not inode types; junctions remain unimplemented identity-

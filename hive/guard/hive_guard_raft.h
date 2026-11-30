@@ -383,6 +383,18 @@ struct RaftFsAttrTxn {
 #define HG_FS_ATTR_GID 4u
 #define HG_FS_ATTR_ATIME 8u
 #define HG_FS_ATTR_MTIME 16u
+/* Optional expectations use flags; absent fields are canonical zero. */
+struct RaftFsLinkTxn {
+    uint16_t request_length;uint8_t request[128];uint64_t cluster_id;
+    struct hg_fs_oid target,parent;struct hg_fs_name name;
+    uint8_t conditions;uint64_t expected_target,expected_parent;struct hg_fs_time changed;
+};
+struct RaftFsRenameTxn {
+    uint16_t request_length;uint8_t request[128];uint64_t cluster_id;
+    struct hg_fs_oid source_parent,destination_parent;struct hg_fs_name source_name,destination_name;
+    uint8_t conditions;uint64_t expected_source_parent,expected_destination_parent;
+    struct hg_fs_oid expected_child;uint64_t expected_child_generation;struct hg_fs_time changed;
+};
 struct RaftCmd {
     uint8_t op_type;
     uint8_t reserved[3];
@@ -404,6 +416,8 @@ struct RaftCmd {
         struct RaftFsCreateTxn fs_create;
         struct RaftFsSpecialTxn fs_special;
         struct RaftFsAttrTxn fs_attr;
+        struct RaftFsLinkTxn fs_link;
+        struct RaftFsRenameTxn fs_rename;
         struct RaftClusterCert  cluster_cert;
         struct RaftClusterAudit cluster_audit;
         struct RaftJoinSec join_sec;

@@ -277,3 +277,12 @@ clearing and checked generation/ctime. It has no generic overwrite, counter or n
 update. No-op writes controls only; later conflicts discard staged attrs. Same engine,
 mutex, sync WAL, uncertain outcome and actual position semantics apply. See
 [FILESYSTEM_ATTRIBUTES.md](FILESYSTEM_ATTRIBUTES.md).
+
+## S1-6A complete namespace plans
+
+`hg_meta_txn_fs_namespace` accepts only a complete link/rename command, obtains its own
+fixed read-only prepared plan and checks every exact before/absence before staging
+all changes. No caller-supplied edits or independent edge deletion API. A conflict after
+provisional removal/insertion/inode updates still discards all data. The existing
+mutex/resource accounting/sync WAL/results/actual position/fail-stop are reused. See
+[FILESYSTEM_NAMESPACE_MUTATIONS.md](FILESYSTEM_NAMESPACE_MUTATIONS.md).

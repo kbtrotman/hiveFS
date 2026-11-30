@@ -1,5 +1,11 @@
 # Foundational filesystem graph validation (S1-2B)
 
+Current S1-6A private link/non-overwriting rename is documented in
+[FILESYSTEM_NAMESPACE_MUTATIONS.md](FILESYSTEM_NAMESPACE_MUTATIONS.md). HGRP v9/HGRS v6
+are current; prior version/scope descriptions below refer to their original stage.
+Existing command/record bytes stay unchanged. Replacement, unlink/lifecycle and production remain disabled.
+
+
 Current S1-4B adds private symlink/FIFO/device metadata and permitted attribute updates:
 [FILESYSTEM_SPECIAL_OBJECTS.md](FILESYSTEM_SPECIAL_OBJECTS.md) and
 [FILESYSTEM_ATTRIBUTES.md](FILESYSTEM_ATTRIBUTES.md). HGRP v8/HGRS v5 are current;
@@ -183,3 +189,12 @@ Symlink strings are never traversed. Canonical directory cycles, counts, authori
 and alias equality remain unchanged. Decoded buffers grow, not the 32-byte node index
 or checkpoint limits. Capture/install/recovery validates actual new graphs under
 [FILESYSTEM_SPECIAL_OBJECTS.md](FILESYSTEM_SPECIAL_OBJECTS.md).
+
+## S1-6A unchanged whole-graph invariants
+
+Actual link/rename graphs preserve exact aliases/type/relationship generations, inode
+links, subdirectory counts, canonical ancestry, roots and counter authority. Whole-graph
+validation code is unchanged. Per-move checks use keyed relationships and destination
+ancestry only; no per-operation global scan. Multiple aliases/moved directories pass
+real checkpoint transfer/restart. [FILESYSTEM_NAMESPACE_MUTATIONS.md](FILESYSTEM_NAMESPACE_MUTATIONS.md)
+defines traversal bounds and qualified relationship-generation references.

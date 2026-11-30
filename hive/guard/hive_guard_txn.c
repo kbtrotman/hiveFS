@@ -1,6 +1,7 @@
 #include "hive_guard_txn.h"
 #include "hive_guard_fs_txn_internal.h"
 #include "hive_guard_fs_create.h"
+#include "hive_guard_fs_namespace.h"
 #include "hive_guard_txn_internal.h"
 #include "hive_guard_allocation.h"
 #include "hive_guard_kv_internal.h"
@@ -820,4 +821,33 @@ int hg_meta_txn_fs_setattr(struct hg_meta_txn *tx,const struct hg_fs_inode *befo
     a->generation++;a->ctime=t->changed;
     rc=hg_fs_record_encode(&after,k,sizeof(k),&kn,v,sizeof(v),&vn);if(rc)return failure(tx,rc);
     rc=stage(tx,k,kn,v,vn,false);if(!rc)*generation=a->generation;return rc;
+}
+
+int hg_meta_txn_fs_namespace(struct hg_meta_txn *tx,const struct RaftCmd *cmd,struct hg_fs_namespace_result *result)
+{
+    int rc=ready(tx);if(rc)return rc;if(!cmd || !result)return failure(tx,-EINVAL);
+    struct hg_fs_namespace_plan *plan=calloc(1,sizeof(*plan));if(!plan)return failure(tx,-ENOMEM);
+    rc=hg_fs_namespace_prepare(tx,cmd,plan);
+    if(!rc && plan->count>HG_FS_NS_ROWS)rc=-E2BIG;
+    /* Validate every exact prior record/absence before staging any edit. */
+    for(size_t i=0;!rc && i<plan->count;++i) {
+        const struct hg_fs_namespace_row *r=&plan->rows[i];const struct hg_fs_record *expected=r->has_before?&r->before:&r->after;
+        uint8_t k[HG_FS_MAX_KEY],v[HG_FS_MAX_VALUE],*actual=NULL;size_t kn,vn,n;
+        rc=hg_fs_record_encode(expected,k,sizeof(k),&kn,v,sizeof(v),&vn);if(rc)break;
+        rc=get(tx,k,kn,&actual,&n);
+        if(r->has_before) {
+            bool match=!rc && n==vn && !memcmp(actual,v,vn);if(rc==-ENOENT)rc=0;
+            if(!rc && !match)rc=conflict(tx,HG_META_EXPECT_VALUE);
+        } else {if(!rc)rc=conflict(tx,HG_META_EXPECT_ABSENT);else if(rc==-ENOENT)rc=0;}
+        free(actual);
+    }
+    for(size_t i=0;!rc && i<plan->count;++i) {
+        const struct hg_fs_namespace_row *r=&plan->rows[i];const struct hg_fs_record *record=r->has_after?&r->after:&r->before;
+        uint8_t k[HG_FS_MAX_KEY],v[HG_FS_MAX_VALUE];size_t kn,vn;
+        rc=hg_fs_record_encode(record,k,sizeof(k),&kn,v,sizeof(v),&vn);
+        if(!rc)rc=stage(tx,k,kn,r->has_after?v:NULL,r->has_after?vn:0,!r->has_after);
+        if(!rc){hg_fs_namespace_progress((unsigned)i+1);rc=ready(tx);}
+    }
+    if(!rc)*result=plan->result;
+    free(plan);return rc<0?failure(tx,rc):rc;
 }

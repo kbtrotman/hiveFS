@@ -55,3 +55,8 @@ for opcode,owner in [('FS_CREATE_SPECIAL','FILESYSTEM_CREATE_SPECIAL'),('FS_SETA
     assert f'HG_MUTATION({opcode}, {owner}, 1)' in policy and opcode in inventory
 assert 'hg_meta_txn_fs_setattr' in (root/'guard/hive_guard_txn.c').read_text()
 print('PASS special creation and attribute-only staging classified; raw write ownership and generic key fences unchanged')
+
+for opcode in ('FS_LINK','FS_RENAME'):
+    assert f'HG_MUTATION({opcode}, FILESYSTEM_NAMESPACE, 1)' in policy and opcode in inventory
+assert 'hg_fs_namespace_prepare(tx,cmd,plan)' in (root/'guard/hive_guard_txn.c').read_text()
+print('PASS complete link/rename classification and engine-owned plan; no standalone deletion or new raw write owner')

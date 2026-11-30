@@ -365,3 +365,15 @@ physical isolation and actual accepted S1-4A compatibility. HG_S14A_BINARY optio
 supplies an exact accepted executable; otherwise archived source is built. Native unit
 positions/overflow/orphan fixtures are explicitly separate from authoritative process
 operations. No fixture or fault switch is linked into normal guard.
+
+## S1-6A hard link and rename
+
+`make -C hive/guard test-fs-namespace` and strict sanitizer equivalent run real RocksDB
+atomicity/boundary/deep-ancestry units, pure packed/native independent golden codecs
+and twelve real-process cases. They cover all nondirectory types/aliases/payloads,
+directory/subtree moves, no-ops/conflicts/conditions/cursors, concurrent competing
+operations and cycle prevention, durability/error boundaries, failover/quorum, full
+replay/compaction/voter+learner recovery, physical/counter isolation and actual accepted
+S1-4B old-binary/peer refusal. HG_S14B_BINARY can supply that exact accepted executable.
+Progress-abort/40000-depth/corruption/max-count fixtures are isolated native unit tests,
+not backend fixture writers or simulated consensus in the normal guard.

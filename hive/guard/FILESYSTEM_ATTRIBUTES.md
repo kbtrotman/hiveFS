@@ -1,5 +1,11 @@
 # Atomic permitted attributes (S1-4B)
 
+Current S1-6A private link/non-overwriting rename is documented in
+[FILESYSTEM_NAMESPACE_MUTATIONS.md](FILESYSTEM_NAMESPACE_MUTATIONS.md). HGRP v9/HGRS v6
+are current; prior version/scope descriptions below refer to their original stage.
+Existing command/record bytes stay unchanged. Replacement, unlink/lifecycle and production remain disabled.
+
+
 Private `fs_setattr` changes stored inode attributes only, through real Raft and the
 existing synchronous RocksDB transaction engine. It supports all six reviewed types
 and reserved roots, without changing identity, type, ancestry, links/counts, logical

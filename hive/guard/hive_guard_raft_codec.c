@@ -210,6 +210,11 @@ static int token_metadata(struct cursor *c, struct hive_guard_token_metadata *m)
 
 /* Schema order is protocol order, independent of C member offsets. Reserved
  * native fields and all compiler padding are omitted and decode to zero. */
+static bool ns_oid(struct hg_fs_oid a){return a.origin_volume_id && a.inode_id>=HG_FS_ROOT_INODE;}
+static bool ns_expect(uint8_t flags,unsigned bit,uint64_t n){return flags & bit?n!=0:n==0;}
+static bool ns_name(const struct hg_fs_name *n)
+{return n->length && n->length<=HG_FS_NAME_MAX && !memchr(n->bytes,0,n->length) && !memchr(n->bytes,'/',n->length) &&
+ !(n->bytes[0]=='.' && (n->length==1 || (n->length==2 && n->bytes[1]=='.')));}
 static int payload(struct cursor *c, struct RaftCmd *cmd)
 {
     switch (cmd->op_type) {
@@ -340,6 +345,38 @@ static int payload(struct cursor *c, struct RaftCmd *cmd)
             !(t->name.bytes[0]=='.' && (t->name.length==1 || (t->name.length==2 && t->name.bytes[1]=='.'))) &&
             t->has_expected_generation<=1 && (t->has_expected_generation?t->expected_generation!=0:t->expected_generation==0) &&
             !(t->mode & ~07777u) && t->created.nanoseconds<1000000000u?0:-EINVAL;
+    }
+    case HG_OP_FS_LINK: {
+        struct RaftFsLinkTxn *t=&cmd->u.fs_link;uint64_t schema=c->encode?1:0,reserved=0;
+        TRY(integer(c,&schema,2));TRY(integer(c,&reserved,2));if(schema!=1)return -EPROTONOSUPPORT;if(reserved)return -EBADMSG;
+        U16(t->request_length);if(!t->request_length || t->request_length>128)return -EINVAL;TRY(blob(c,t->request,t->request_length));
+        U64(t->cluster_id);U64(t->target.origin_volume_id);U64(t->target.inode_id);U64(t->parent.origin_volume_id);U64(t->parent.inode_id);
+        U16(t->name.length);if(!t->name.length || t->name.length>HG_FS_NAME_MAX)return -EINVAL;TRY(blob(c,t->name.bytes,t->name.length));
+        U8(t->conditions);U64(t->expected_target);U64(t->expected_parent);
+        uint64_t seconds=c->encode?(uint64_t)t->changed.seconds:0;TRY(integer(c,&seconds,8));
+        if(!c->encode)t->changed.seconds=seconds<=INT64_MAX?(int64_t)seconds:-1-(int64_t)(UINT64_MAX-seconds);
+        U32(t->changed.nanoseconds);
+        return t->cluster_id && ns_oid(t->target) && ns_oid(t->parent) && ns_name(&t->name) && !(t->conditions & ~3u) &&
+            ns_expect(t->conditions,1,t->expected_target) && ns_expect(t->conditions,2,t->expected_parent) && t->changed.nanoseconds<1000000000u?0:-EINVAL;
+    }
+    case HG_OP_FS_RENAME: {
+        struct RaftFsRenameTxn *t=&cmd->u.fs_rename;uint64_t schema=c->encode?1:0,reserved=0;
+        TRY(integer(c,&schema,2));TRY(integer(c,&reserved,2));if(schema!=1)return -EPROTONOSUPPORT;if(reserved)return -EBADMSG;
+        U16(t->request_length);if(!t->request_length || t->request_length>128)return -EINVAL;TRY(blob(c,t->request,t->request_length));U64(t->cluster_id);
+        U64(t->source_parent.origin_volume_id);U64(t->source_parent.inode_id);U16(t->source_name.length);
+        if(!t->source_name.length || t->source_name.length>HG_FS_NAME_MAX)return -EINVAL;
+        TRY(blob(c,t->source_name.bytes,t->source_name.length));
+        U64(t->destination_parent.origin_volume_id);U64(t->destination_parent.inode_id);U16(t->destination_name.length);
+        if(!t->destination_name.length || t->destination_name.length>HG_FS_NAME_MAX)return -EINVAL;
+        TRY(blob(c,t->destination_name.bytes,t->destination_name.length));
+        U8(t->conditions);U64(t->expected_source_parent);U64(t->expected_destination_parent);U64(t->expected_child.origin_volume_id);U64(t->expected_child.inode_id);U64(t->expected_child_generation);
+        uint64_t seconds=c->encode?(uint64_t)t->changed.seconds:0;TRY(integer(c,&seconds,8));
+        if(!c->encode)t->changed.seconds=seconds<=INT64_MAX?(int64_t)seconds:-1-(int64_t)(UINT64_MAX-seconds);
+        U32(t->changed.nanoseconds);
+        return t->cluster_id && ns_oid(t->source_parent) && ns_oid(t->destination_parent) && ns_name(&t->source_name) && ns_name(&t->destination_name) &&
+            !(t->conditions & ~15u) && ns_expect(t->conditions,1,t->expected_source_parent) && ns_expect(t->conditions,2,t->expected_destination_parent) &&
+            ((t->conditions & 4)?ns_oid(t->expected_child):!t->expected_child.origin_volume_id && !t->expected_child.inode_id) &&
+            ns_expect(t->conditions,8,t->expected_child_generation) && t->changed.nanoseconds<1000000000u?0:-EINVAL;
     }
     case HG_OP_FS_SETATTR: {
         struct RaftFsAttrTxn *t=&cmd->u.fs_attr;uint64_t schema=c->encode?1:0,reserved=0;
