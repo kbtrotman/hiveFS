@@ -1,37 +1,10 @@
 # Raft metadata checkpoints (Stage 0 Commit 7, extended in S1-2B)
 
-S1-7A current lifecycle/removal/replacement contract is in
-[FILESYSTEM_LIFECYCLE.md](FILESYSTEM_LIFECYCLE.md): active HGFR v1 bytes are preserved,
-retained INODE values use explicit v2, peers HGRP v10 and exported checkpoints HGRS v7.
-Private unlink/rmdir and explicit replacement retain objects forever; no resurrection,
-reclamation or production activation. Historical stage/version descriptions below
-remain their original context.
-
-Current S1-6A private link/non-overwriting rename is documented in
-[FILESYSTEM_NAMESPACE_MUTATIONS.md](FILESYSTEM_NAMESPACE_MUTATIONS.md). HGRP v9/HGRS v6
-are current; prior version/scope descriptions below refer to their original stage.
-Existing command/record bytes stay unchanged. Replacement, unlink/lifecycle and production remain disabled.
-
-
-Current S1-4B adds private symlink/FIFO/device metadata and permitted attribute updates:
-[FILESYSTEM_SPECIAL_OBJECTS.md](FILESYSTEM_SPECIAL_OBJECTS.md) and
-[FILESYSTEM_ATTRIBUTES.md](FILESYSTEM_ATTRIBUTES.md). HGRP v8/HGRS v5 are current;
-earlier version/scope statements below describe their original stage. Ordinary
-record/opcode-58 bytes stay unchanged. Production and later namespace mutations remain disabled.
-
-
-Current S1-4A: [FILESYSTEM_CREATION.md](FILESYSTEM_CREATION.md) enables private empty-file
-and ordinary-directory creation. HGRP v7 / HGRS v4 are current; supported old checkpoint
-reads remain. Historical versions below describe their stage. Production, unsupported
-mutations, client integration and migration remain disabled.
-
-
-Current S1-3A compatibility is **HGRP v6 / HGRS v3**. Explicit administrative
-bootstrap and independent volume/root creation use new HGRC opcodes 56/57; old
-v1/v2 checkpoint reads are supported under the contracts below. Earlier stage
-version numbers describe their original implementation. See
-[FILESYSTEM_BOOTSTRAP.md](FILESYSTEM_BOOTSTRAP.md) for the current authoritative
-creation, retained/compacted-history protection and coordinated upgrade procedure.
+Current formats and capability gates: [PROTOCOL_FORMAT_REGISTRY.md](PROTOCOL_FORMAT_REGISTRY.md).
+Stage 1 now includes private namespace mutation and retained removal/replacement under
+[FILESYSTEM_LIFECYCLE.md](FILESYSTEM_LIFECYCLE.md); production remains disabled.
+Earlier stage-specific implementation descriptions below are historical where explicitly
+versioned. Consolidated acceptance is [STAGE1_ACCEPTANCE.md](STAGE1_ACCEPTANCE.md).
 
 ## Existing snapshot audit and reuse decisions (before implementation)
 
@@ -58,7 +31,7 @@ initialization code remains where it is, extended only for snapshot-aware recove
 | --- | --- | --- |
 | NUL HGTX, version 1 | Manifest, actual metadata applied position, requests/results, transactional counters, receipts | Replicated; validate exact subtype/shape/relationships; retain all history |
 | gs, BE schema 1 | Guard-admin settings | Replicated; exact key/cluster/name and HGSV value validation |
-| NUL HGFS, schema 1 | Logical volume, inode, dentry, reverse ordinary alias, namespace anchor | Replicated in HGRS v2/v3; shared record decoding and complete graph/allocation validation; no writers |
+| NUL HGFS, schema 1 | Logical volume, inode, dentry, reverse ordinary alias, namespace anchor | Replicated in current HGRS v7; shared codec and graph/allocation/lifecycle validation; only reviewed typed writers |
 | ed | Physical fragment bytes, native u64 handle | Node-local; exclude only exact 10-byte keys |
 | ea | Physical allocation high-water, LE u32 node ID/value | Node-local; exclude only exact 6-byte keys and 4-byte values |
 | sb, vr, de, in | Legacy native immutable metadata objects | Unadopted authoritative intent; fail checkpoint rather than silently include/discard |

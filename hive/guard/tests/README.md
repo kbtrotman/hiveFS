@@ -394,3 +394,58 @@ The lifecycle suite also delays real libuv worker completion while peers acknowl
 replication, proving leader-local confirmed-prefix ordering. The installed backend executes
 real I/O; no consensus responses or stored log bytes are mocked. Higher-term/rejected results
 are not deferred. Comparison/failure evidence is retained with S1-7A verification.
+
+## Consolidated Stage 1 acceptance
+
+```sh
+make -C hive/guard test-stage1
+SANITIZE=1 make -C hive/guard test-stage1
+```
+
+Optional `STAGE1_ARGS='--output-dir /tmp/new-stage1-evidence'` preserves results.json,
+SUMMARY.txt, build/per-suite logs and sanitizer artifacts without overwriting existing
+evidence. `--list` reads the authoritative inventory; `--suite NAME` is a targeted run
+and cannot declare complete acceptance. Stage1 imports the Stage0 inventory and adds
+existing Stage1 codec/graph/recovery/volume/read/create/special/namespace/lifecycle
+runners plus source/reporting audits, integrated-namespace and consensus-ordering.
+There are24 runner suites, not24 process tests. Native/packed C checks report PASS
+summaries, never invented assertion totals. CLI/network unittest cases are counted
+separately from reporter unit cases; process cases mean test cases, not daemon spawns.
+
+Both modes force a fresh normal daemon build; sanitizer mode additionally instruments
+repository fault guards/C harnesses with strict ASan leak/halt/abort and UBSan halt/stack
+options. Installed shared libraries and actual older baseline executables are prebuilt
+or normally built, not retroactively sanitizer-instrumented. Captured sanitizer artifact
+files cause failure even when an expected-error command swallows stderr. Skips are
+reported and disqualify complete acceptance. Build warning lines remain visible.
+
+Accepted older sources are built once per evidence directory by accepted_baseline.sh
+from their exact pinned commits, archiving at repository top level. The working checkout
+needs Git history containing those accepted objects; no network fetch/publish occurs.
+Each built binary records source commit and SHA-256. Standalone operation runners retain
+explicit binary overrides; unified acceptance clears inherited overrides and uses its own
+private cache. Preserve failed logs; do not reuse a partially built evidence directory.
+
+The integrated four-process workload has an independent expected-state model. It compares
+all portable records, reverse aliases, counters and actual applied position after mixed
+operations/recovery, plus raw immutable retained-record hashes and node-local byte hashes.
+Offline inspection is a standalone stopped-private-store observer, never a daemon fixture
+interface. One explicitly captured earlier private RocksDB prefix tests real retained-log
+replay with original Raft artifacts/bindings unchanged. This is a controlled recovery
+fixture, not a supported operator rollback. Invalid snapshot installation is tested for
+refusal and unchanged authoritative digest. Operation suites retain finer fault/negative
+and actual older-binary coverage; the integrated case does not replace those inventories.
+
+Consensus ordering compares actual accepted S1-6A runtime objects against current runtime
+with the same test-only real libuv completion wrapper. Expected older fail-stop is asserted;
+current repeated delays/leadership/quorum/restart must progress without invalid application.
+See [LIBRAFT_INTEGRATION.md](../LIBRAFT_INTEGRATION.md). No production consensus code is
+changed by acceptance. Source audit verifies90 reviewed runtime files against accepted
+S1-7A, reuses the raw sink/opcode audit and hashes installed libraries.
+
+Final acceptance must run both complete modes on an isolated clean checkout of the exact
+local acceptance commit, excluding owner edits and generated files. Archive the tested
+commit/tree, command/results/warnings and preservation evidence outside Git. No binaries,
+databases or large raw logs belong in the commit. See
+[STAGE1_ACCEPTANCE.md](../STAGE1_ACCEPTANCE.md) and
+[PROTOCOL_FORMAT_REGISTRY.md](../PROTOCOL_FORMAT_REGISTRY.md).

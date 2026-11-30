@@ -3,6 +3,7 @@ set -euo pipefail
 guard_dir=$(cd "$(dirname "$0")/.." && pwd)
 build=$(mktemp -d /tmp/hivefs-fs-special.XXXXXX)
 trap 'rm -rf "$build"' EXIT
+source "$guard_dir/tests/accepted_baseline.sh"
 bash "$guard_dir/tests/run_fs_special_unit_tests.sh"
 read -r -a mysql_flags <<< "$(mysql_config --cflags)"
 flags=(-std=gnu11 -g -O1 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I"$guard_dir" "${mysql_flags[@]}")
@@ -10,11 +11,6 @@ if [[ ${SANITIZE:-0} == 1 ]]; then flags+=(-O0 -fsanitize=address,undefined -fno
 gcc "${flags[@]}" "$guard_dir"/hive_guard_{fs_codec,fs_graph,allocation,txn,kv,snapshot_store,metadata,fs_namespace,fs_create,fs_volume,raft}.c \
     "$guard_dir/tests/fs_create_inspect.c" -Wl,--gc-sections -lrocksdb -lcrypto -lpthread -o "$build/inspect"
 export HG_FS_CREATE_INSPECT="$build/inspect"
-if [[ -z ${HG_S14A_BINARY:-} ]]; then
-    mkdir "$build/s14a"
-    git -C "$guard_dir" archive 0186fc3d62c3a2a73d47d1f957a7132b36b845f3 | tar -x -C "$build/s14a"
-    make -C "$build/s14a/hive/guard" -j4 > "$build/s14a-build.log" 2>&1 || { cat "$build/s14a-build.log"; exit 1; }
-    export HG_S14A_BINARY="$build/s14a/hive/guard/hive_guard"
-fi
+hg_accepted_baseline HG_S14A_BINARY 0186fc3d62c3a2a73d47d1f957a7132b36b845f3 "$build/baseline"
 export HG_RAFT_TEST_MODULE="$guard_dir/tests/test_fs_special.py"
 bash "$guard_dir/tests/run_raft_integration_tests.sh" "$@"

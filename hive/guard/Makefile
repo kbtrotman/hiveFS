@@ -175,3 +175,7 @@ test-fs-namespace: $(MAIN)
 .PHONY: test-fs-lifecycle
 test-fs-lifecycle:
 	bash tests/run_fs_lifecycle_tests.sh
+
+.PHONY: test-stage1
+test-stage1:
+	python3 tests/run_stage1_tests.py $(STAGE1_ARGS)

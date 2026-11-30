@@ -69,7 +69,7 @@ int uv_fs_unlink(uv_loop_t *loop,uv_fs_t *request,const char *path,uv_fs_cb call
 
 /* Some filesystems use libraft's real libuv worker fallback instead of AIO.
  * Keep its work function/request intact and delay only completion delivery. */
-struct delayed_work {uv_timer_t timer;uv_work_t *request;uv_after_work_cb callback;int status;struct delayed_work *next;};
+struct delayed_work {uv_timer_t timer;uv_work_t *request;uv_after_work_cb callback;int status;unsigned delay;struct delayed_work *next;};
 static struct delayed_work *delayed_work_head;
 static void work_delay_closed(uv_handle_t *h){free(h->data);}
 static void work_delay_fire(uv_timer_t *timer)
@@ -81,13 +81,15 @@ static void work_delay_done(uv_work_t *request,int status)
     struct delayed_work *d=*at;*at=d->next;d->status=status;
     if(status){d->callback(request,status);free(d);return;}
     if(uv_timer_init(request->loop,&d->timer))_exit(99);
-    d->timer.data=d;if(uv_timer_start(&d->timer,work_delay_fire,150,0))_exit(99);
+    d->timer.data=d;if(uv_timer_start(&d->timer,work_delay_fire,d->delay,0))_exit(99);
 }
 int uv_queue_work(uv_loop_t *loop,uv_work_t *request,uv_work_cb work,uv_after_work_cb after)
 {
     int (*real_queue)(uv_loop_t *,uv_work_t *,uv_work_cb,uv_after_work_cb)=dlsym(RTLD_NEXT,"uv_queue_work");if(!real_queue)_exit(99);
     char setting[16];if(!after || !file_setting("HG_TEST_RAFT_DELAY_FILE",setting,sizeof(setting)))return real_queue(loop,request,work,after);
-    struct delayed_work *d=calloc(1,sizeof(*d));if(!d)_exit(99);d->request=request;d->callback=after;d->next=delayed_work_head;delayed_work_head=d;
+    struct delayed_work *d=calloc(1,sizeof(*d));if(!d)_exit(99);d->request=request;d->callback=after;d->delay=150;
+    char *end=NULL;unsigned long requested=strtoul(setting,&end,10);if(end && !*end && requested>=10 && requested<=2000)d->delay=(unsigned)requested;
+    d->next=delayed_work_head;delayed_work_head=d;
     fprintf(stderr,"TEST real libuv worker completion delayed\n");
     int rc=real_queue(loop,request,work,work_delay_done);if(rc){delayed_work_head=d->next;free(d);}return rc;
 }

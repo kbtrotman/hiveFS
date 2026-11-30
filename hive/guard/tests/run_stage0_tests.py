@@ -49,7 +49,7 @@ def suite_result(name,returncode,log,elapsed,path,reason=None):
     failed=returncode!=0 or bool(diagnostics) or any(r['failures'] or r['errors'] for r in python)
     return dict(name=name,status='failed' if failed else 'passed',exit_code=returncode,
                 duration_seconds=round(elapsed,3),log=str(path),reason=reason or ('sanitizer diagnostic' if diagnostics else None),
-                python=python,c_pass_summaries=re.findall(r'^PASS (.+)$',log,re.M),sanitizer_diagnostics=len(diagnostics))
+                python=python,c_pass_summaries=re.findall(r'^PASS (.+)$',log,re.M),sanitizer_diagnostics=len(diagnostics),build_warnings=re.findall(r'^.*warning:.*$',log,re.M))
 
 def skipped(name,reason):
     return dict(name=name,status='skipped',reason=reason,duration_seconds=0,python=[],c_pass_summaries=[])
@@ -59,15 +59,16 @@ def sanitizer_logs(directory):
     return '\n'.join(f'\nSanitizer artifact {path.name}:\n'+path.read_text(errors='replace')
                      for path in sorted(directory.iterdir()) if path.is_file())
 
-def totals(results,build_ok,full):
+def totals(results,build_ok,full,acceptance_key='stage0_accepted'):
     counts={label:sum(r['status']==label for r in results) for label in ('passed','failed','skipped')}
     cases=dict(executed=0,passed=0,failures=0,errors=0,skipped=0)
     for result in results:
         for run in result['python']:
             for field in cases:cases[field]+=run[field]
-    return dict(planned_suites=len(results),executed_suites=counts['passed']+counts['failed'],
+    process_cases={field:sum(run[field] for result in results if result.get('case_kind')=='process' for run in result['python']) for field in cases}
+    return dict(process_cases=process_cases,c_static_pass_summary_count=sum(len(r['c_pass_summaries']) for r in results),runtime_sanitizer_diagnostics=sum(r.get('sanitizer_diagnostics',0) for r in results),build_warning_lines=sum(len(r.get('build_warnings',[])) for r in results),planned_suites=len(results),executed_suites=counts['passed']+counts['failed'],
                 passed_suites=counts['passed'],failed_suites=counts['failed'],skipped_suites=counts['skipped'],
-                python_cases=cases,stage0_accepted=bool(full and build_ok and not counts['failed'] and not counts['skipped'] and not cases['skipped']))
+                python_cases=cases,**{acceptance_key:bool(full and build_ok and not counts['failed'] and not counts['skipped'] and not cases['skipped'])})
 
 def execute(command,env,path,timeout):
     start=time.monotonic();reason=None
@@ -113,25 +114,31 @@ def environment(sanitize):
         env['UBSAN_OPTIONS']=env.get('UBSAN_OPTIONS','')+':halt_on_error=1:print_stacktrace=1'
     return env
 
-def main(argv=None):
+def main(argv=None,*,suites=None,stage=0,notes=()):
+    suites=SUITES if suites is None else suites
+    acceptance_key=f'stage{stage}_accepted'
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--sanitize',action='store_true',default=os.environ.get('SANITIZE')=='1')
     parser.add_argument('--output-dir',type=Path,help='new artifact directory; defaults to a private directory under /tmp')
-    parser.add_argument('--suite',action='append',choices=[s[0] for s in SUITES],help='targeted rerun; does not declare full acceptance')
+    parser.add_argument('--suite',action='append',choices=[s[0] for s in suites],help='targeted rerun; does not declare full acceptance')
     parser.add_argument('--list',action='store_true',help='list suites without building/running/writing evidence')
     parser.add_argument('--timeout',type=int,default=900,help='watchdog seconds per runner (default 900)')
     args=parser.parse_args(argv)
     if args.list:
-        for name,script,network in SUITES:print(f'{name}: {script} (sockets: {network})')
+        for name,script,network in suites:print(f'{name}: {script} (sockets: {network})')
         return 0
     if args.timeout<1:parser.error('--timeout must be positive')
     if args.output_dir:
         output=args.output_dir.expanduser().absolute()
         try:output.mkdir(parents=True,mode=0o700,exist_ok=False)
         except FileExistsError:parser.error('output directory already exists; refuse to overwrite evidence')
-    else:output=Path(tempfile.mkdtemp(prefix='hivefs-stage0-acceptance-',dir='/tmp'))
+    else:output=Path(tempfile.mkdtemp(prefix=f'hivefs-stage{stage}-acceptance-',dir='/tmp'))
     start=time.monotonic();env=environment(args.sanitize)
-    selected=[s for s in SUITES if not args.suite or s[0] in args.suite]
+    if stage==1:
+        for name in ('HG_STAGE0_BINARY','HG_S12B_BINARY','HG_S14A_BINARY','HG_S14B_BINARY','HG_S15A_BINARY','HG_S16A_BINARY'):
+            env.pop(name,None)
+        env['HG_ACCEPTANCE_BASELINE_CACHE']=str(output/'accepted-baselines')
+    selected=[s for s in suites if not args.suite or s[0] in args.suite]
     required=('bash','gcc','g++','make','mysql_config','pkg-config','timeout','rg','cmp','find')
     missing=[tool for tool in required if not shutil.which(tool,path=env.get('PATH'))]
     report=dict(schema_version=1,mode='asan-ubsan' if args.sanitize else 'normal',
@@ -140,13 +147,14 @@ def main(argv=None):
                 coverage_notes=[
                     'C assertion totals are not invented: C coverage is existing runner status plus PASS summaries.',
                     'EC regression uses a real portable liberasurecode RS backend via its existing ISA-L selection wrapper; native ISA-L qualification is not covered.',
-                    'Production configuration/refusal is tested; production runtime activation and Stage 1 functionality are intentionally not attempted.',
+                    ('Production configuration/refusal is tested; production runtime activation and Stage 1 functionality are intentionally not attempted.' if stage==0 else 'Stage 1 tests qualify only the private foundational namespace; no production or deferred-feature activation.'),
                     'Installed shared libraries are prebuilt; sanitizer instrumentation covers repository C test/guard code, not those libraries.'])
+    report['stage']=stage;report['coverage_notes'].extend(notes)
     for package in ('raft','libuv','rocksdb'):
         if shutil.which('pkg-config'):
             v=subprocess.run(['pkg-config','--modversion',package],capture_output=True,text=True)
             report['dependencies'][package]=v.stdout.strip() if not v.returncode else 'unavailable: '+v.stderr.strip()
-    print(f'Stage 0 {report["mode"]}; evidence: {output}',flush=True)
+    print(f'Stage {stage} {report["mode"]}; evidence: {output}',flush=True)
     build_ok=False
     if missing:report['build']={'status':'failed','reason':'missing dependencies: '+', '.join(missing)}
     else:
@@ -154,6 +162,7 @@ def main(argv=None):
         path=output/'00-build.log'
         code,elapsed,reason=execute(['make','-B','-j4'],env,path,args.timeout)
         report['build']=dict(status='passed' if code==0 else 'failed',exit_code=code,duration_seconds=round(elapsed,3),log=str(path),reason=reason)
+        report['build']['warnings']=re.findall(r'^.*warning:.*$',path.read_text(errors='replace'),re.M)
         build_ok=code==0
     report['permissions']=permissions()
     interrupted=report["build"].get("reason")=="interrupted"
@@ -168,6 +177,9 @@ def main(argv=None):
         else:
             print(f'RUN {name}',flush=True)
             suite_env=env.copy()
+            if stage==1:
+                case_evidence=output/f'{index:02d}-{name}-case-evidence';case_evidence.mkdir(mode=0o700)
+                suite_env['HG_ACCEPTANCE_CASE_EVIDENCE']=str(case_evidence)
             diagnostics=output/f'{index:02d}-{name}-sanitizers'
             if args.sanitize:
                 diagnostics.mkdir(mode=0o700)
@@ -182,16 +194,17 @@ def main(argv=None):
             result=suite_result(name,code,path.read_text(errors='replace'),elapsed,path,reason)
             interrupted=reason=='interrupted'
             print(f'{result["status"].upper()} {name} ({elapsed:.2f}s); {path}',flush=True)
+        result['case_kind']='process' if network!='none' or name=='configuration' else 'unit/static'
         report['results'].append(result)
-        report['totals']=totals(report['results'],build_ok,not args.suite and len(report['results'])==len(SUITES))
+        report['totals']=totals(report['results'],build_ok,not args.suite and len(report['results'])==len(suites),acceptance_key)
         report['duration_seconds']=round(time.monotonic()-start,3)
         (output/'results.json').write_text(json.dumps(report,indent=2)+'\n')
     report['completed_utc']=datetime.datetime.now(datetime.timezone.utc).isoformat()
     report['duration_seconds']=round(time.monotonic()-start,3)
     (output/'results.json').write_text(json.dumps(report,indent=2)+'\n')
-    total=report['totals'];lines=[f'Stage 0 {report["mode"]}: '+('ACCEPTED' if total['stage0_accepted'] else 'NOT ACCEPTED (or targeted run)'),
+    total=report['totals'];lines=[f'Stage {stage} {report["mode"]}: '+('ACCEPTED' if total[acceptance_key] else 'NOT ACCEPTED (or targeted run)'),
         f'Suites executed={total["executed_suites"]} passed={total["passed_suites"]} failed={total["failed_suites"]} skipped={total["skipped_suites"]}',
-        'Python cases: '+json.dumps(total['python_cases'],sort_keys=True),f'Total execution seconds: {report["duration_seconds"]}',f'Evidence: {output}']
+        'Python cases: '+json.dumps(total['python_cases'],sort_keys=True),'Independent-process Python cases: '+json.dumps(total['process_cases'],sort_keys=True),f'C/static PASS summaries: {total["c_static_pass_summary_count"]}; runtime sanitizer diagnostics: {total["runtime_sanitizer_diagnostics"]}; suite warning lines: {total["build_warning_lines"]}; guard build warning lines: {len(report["build"].get("warnings",[]))}',f'Total execution seconds: {report["duration_seconds"]}',f'Evidence: {output}']
     for result in report['results']:
         if result['reason']:lines.append(f'{result["name"]}: {result["status"]}: {result["reason"]}')
     (output/'SUMMARY.txt').write_text('\n'.join(lines)+'\n');print('\n'.join(lines),flush=True)

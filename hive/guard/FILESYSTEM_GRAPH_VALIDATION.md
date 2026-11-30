@@ -1,24 +1,10 @@
 # Foundational filesystem graph validation (S1-2B)
 
-S1-7A current lifecycle/removal/replacement contract is in
-[FILESYSTEM_LIFECYCLE.md](FILESYSTEM_LIFECYCLE.md): active HGFR v1 bytes are preserved,
-retained INODE values use explicit v2, peers HGRP v10 and exported checkpoints HGRS v7.
-Private unlink/rmdir and explicit replacement retain objects forever; no resurrection,
-reclamation or production activation. Historical stage/version descriptions below
-remain their original context.
-
-Current S1-6A private link/non-overwriting rename is documented in
-[FILESYSTEM_NAMESPACE_MUTATIONS.md](FILESYSTEM_NAMESPACE_MUTATIONS.md). HGRP v9/HGRS v6
-are current; prior version/scope descriptions below refer to their original stage.
-Existing command/record bytes stay unchanged. Replacement, unlink/lifecycle and production remain disabled.
-
-
-Current S1-4B adds private symlink/FIFO/device metadata and permitted attribute updates:
-[FILESYSTEM_SPECIAL_OBJECTS.md](FILESYSTEM_SPECIAL_OBJECTS.md) and
-[FILESYSTEM_ATTRIBUTES.md](FILESYSTEM_ATTRIBUTES.md). HGRP v8/HGRS v5 are current;
-earlier version/scope statements below describe their original stage. Ordinary
-record/opcode-58 bytes stay unchanged. Production and later namespace mutations remain disabled.
-
+Current formats and capability gates: [PROTOCOL_FORMAT_REGISTRY.md](PROTOCOL_FORMAT_REGISTRY.md).
+Stage 1 now includes private namespace mutation and retained removal/replacement under
+[FILESYSTEM_LIFECYCLE.md](FILESYSTEM_LIFECYCLE.md); production remains disabled.
+Earlier stage-specific implementation descriptions below are historical where explicitly
+versioned. Consolidated acceptance is [STAGE1_ACCEPTANCE.md](STAGE1_ACCEPTANCE.md).
 
 Current compatibility is **HGRP v7 / HGRS v4**, supporting old v1/no-HGFS and valid
 v2/v3 checkpoint reads. [FILESYSTEM_CREATION.md](FILESYSTEM_CREATION.md) documents
