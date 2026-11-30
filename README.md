@@ -86,11 +86,11 @@ HiveFS is inherently virtualized. Administrators create filesystems, assign capa
 flowchart LR
     subgraph Traditional["Traditional Storage Example"]
         direction TB
-        A["Physical Disks"] --> B["RAID Groups"] --> C["Storage Pools"] --> D["LUNs"] --> E["Volume Groups"] --> F["Logical Volumes"] --> G["Filesystems"] --> H["Backups"] --> G["Versioned Archives"]
+        A["Physical Disks"] --> B["RAID Groups"] --> C["Storage Pools"] --> D["LUNs"] --> E["Volume Groups"] --> F["Logical Volumes"] --> G["Filesystems"] --> H["Backups"] --> I["Versioned Archives"]
     end
     subgraph Modern["HiveFS"]
         direction TB
-        H["Physical SSDs"] --> I["The Hive"] --> J["Virtual Filesystems"]
+        J["Physical SSDs"] --> K["The Hive"] --> L["Virtual Filesystems"]
     end
     style Modern fill:#fef3c7,color:#000,stroke:#ca8a04
     style Traditional fill:#e2e8f0,color:#000
