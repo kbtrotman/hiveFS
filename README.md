@@ -209,7 +209,15 @@ flowchart LR
 | More shared storage | Share filesystem branches. |
 | More filesystem capacity | Adjust quotas. |
 
-Virtualization support is an important design goal. The diagrams illustrate scaling, not minimum supported cluster sizes.
+Virtualization support is an important design goal. To that end, other virtual filesystems say you can either thin provision or thick provision--but not both! HiveFS says virtual vols (or filesystems) are up to the storage person to manage because they're more intelligent than a machine. If you wish to think provision by increasing a quota over the size available, that's find. If you with to thich provision by keeping all quotas within what the system has available, that's also fine. Either way, the system will track capacity and let you know when you'll run out of storage both on quotas and on the global level. 
+
+**Note on Cluster Size:** The diagrams illustrate HiveFS's scaling capabilities, not its minimum supported cluster sizes.
+
+- **Single Node — Testing Only:** A single-node mode is available for development and testing. This configuration is not recommended for production because it provides no protection against storage-node failure.
+- **Four Nodes — Minimum Cluster Configuration:** Four storage nodes are required to initialize normal cluster services. This configuration is designed to tolerate a single storage-node failure.
+- **Six or More Nodes — Full Data Protection:** A minimum of six storage nodes enables full 4+2 erasure coding protection, allowing properly distributed data to withstand two simultaneous storage-node failures.
+
+Additional storage nodes can be added to increase available capacity and aggregate performance.
 
 ## Beyond Traditional Storage
 
