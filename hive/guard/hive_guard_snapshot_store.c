@@ -51,7 +51,7 @@ int hg_snapshot_decode(const void *bytes,size_t length,uint64_t cluster,const ui
     if(!bytes || !group || !out || !cluster || length<HG_SNAPSHOT_HEADER+32 || length>HG_SNAPSHOT_MAX_BYTES)return -EMSGSIZE;
     const uint8_t *b=bytes;uint8_t hash[32];struct hg_snapshot_view v={0};
     if(memcmp(b,"HGRS",4) || get(b+6,2))return -EBADMSG;
-    if(get(b+4,2)!=1 && get(b+4,2)!=2 && get(b+4,2)!=3 && get(b+4,2)!=4 && get(b+4,2)!=5 && get(b+4,2)!=6)return -EPROTONOSUPPORT;
+    if(get(b+4,2)!=1 && get(b+4,2)!=2 && get(b+4,2)!=3 && get(b+4,2)!=4 && get(b+4,2)!=5 && get(b+4,2)!=6 && get(b+4,2)!=7)return -EPROTONOSUPPORT;
     if(get(b+8,8)!=cluster || memcmp(b+56,group,32))return -EXDEV;
     v.cluster=cluster;memcpy(v.group,group,32);
     v.checkpoint=(struct hg_meta_position){get(b+16,8),get(b+24,8)};
@@ -71,6 +71,7 @@ int hg_snapshot_decode(const void *bytes,size_t length,uint64_t cluster,const ui
         r->key=b+cursor;r->value=r->key+r->key_length;cursor+=r->key_length+r->length;
         rc=hg_snapshot_record_class(r->key,r->key_length,r->value,r->length,cluster);
         if(rc!=1){rc=rc<0?rc:-EBADMSG;break;}rc=0;
+        if(get(b+4,2)<7 && r->key_length>=7 && !memcmp(r->key,"\0HGFS\1\2",7) && r->length>6 && r->value[5]==2){rc=-EPROTONOSUPPORT;break;}
         if(get(b+4,2)<5 && r->key_length>=7 && !memcmp(r->key,"\0HGFS\1\2",7) && r->length>32 && r->value[32]>=HG_FS_SYMLINK){rc=-EPROTONOSUPPORT;break;}
         if(i && order(v.records[i-1].key,v.records[i-1].key_length,r->key,r->key_length)>=0){rc=-EBADMSG;break;}
     }
@@ -151,15 +152,19 @@ int hg_snapshot_export(uint64_t cluster,const uint8_t group[32],struct hg_meta_p
     if(!out || !length || !group || !cluster)return -EINVAL;
     *out=NULL;*length=0;uint8_t *b=NULL;size_t used=0,count=0;
     int rc=capture(cluster,false,&b,&used,&count);if(rc)return rc;
-    /* V6 marks link/rename capability: old snapshot decoders reject even an empty
+    /* V7 marks retained removal/replacement capability: old snapshot decoders reject even an empty
      * graph written by this implementation. V1/no-HGFS and V2/V3/V4 remain read-only compatible for their original record types. */
-    memcpy(b,"HGRS\0\6\0\0",8);put(b+8,cluster,8);put(b+16,checkpoint.term,8);put(b+24,checkpoint.index,8);
+    memcpy(b,"HGRS\0\7\0\0",8);put(b+8,cluster,8);put(b+16,checkpoint.term,8);put(b+24,checkpoint.index,8);
     put(b+48,count,4);put(b+52,used-HG_SNAPSHOT_HEADER,4);memcpy(b+56,group,32);rc=sha(b,used,b+used);
     struct hg_snapshot_view view={0};
     if(!rc)rc=hg_snapshot_decode(b,used+32,cluster,group,&view);
     hg_snapshot_view_close(&view);
     if(rc){free(b);return rc;}*out=b;*length=used+32;return 0;
 }
+/* Retained inodes are immutable and never disappear in this stage. All callers
+ * have already classified the record; schema 2 is exclusively retained INODE. */
+static bool retained_inode(const void *key,size_t kn,const void *value,size_t vn)
+{return kn==HG_FS_KEY_HEADER+HG_FS_OID_BYTES && !memcmp(key,"\0HGFS\1\2",7) && vn>=HG_FS_VALUE_HEADER && ((const uint8_t *)value)[5]==2;}
 int hg_snapshot_store_matches(const struct hg_snapshot_view *v,bool prefix_only)
 {
     if(hg_kv_metadata_owned())return -EDEADLK;
@@ -168,7 +173,7 @@ int hg_snapshot_store_matches(const struct hg_snapshot_view *v,bool prefix_only)
     if(!ro){hg_kv_metadata_unlock();return -ENOMEM;}
     for(size_t i=0;!rc && i<v->count;++i) {
         const struct hg_snapshot_record *r=&v->records[i];
-        if(prefix_only && !(r->key_length>=7 && !memcmp(r->key,HG_META_CONTROL_PREFIX,5) &&
+        if(prefix_only && !retained_inode(r->key,r->key_length,r->value,r->length) && !(r->key_length>=7 && !memcmp(r->key,HG_META_CONTROL_PREFIX,5) &&
             (r->key[6]==1 || r->key[6]==3 || r->key[6]==4 || r->key[6]==5)))continue;
         size_t n=0;char *error=NULL;char *value=rocksdb_get(db,ro,(const char *)r->key,r->key_length,&n,&error);
         bool counter=prefix_only && r->key_length>=7 && !memcmp(r->key,HG_META_CONTROL_PREFIX,5) && r->key[6]==4;
@@ -227,6 +232,10 @@ int hg_snapshot_install(const struct hg_snapshot_view *v)
             /* A received checkpoint must extend every locally committed
              * receipt/request, never erase a conflicting committed prefix. */
             if(n>=7 && !memcmp(key,HG_META_CONTROL_PREFIX,5) && (key[6]==1 || key[6]==3 || key[6]==5)) {
+                const struct hg_snapshot_record *r=find_record(v,key,n);
+                if(!r || r->length!=m || memcmp(r->value,value,m)){rc=-EUCLEAN;break;}
+            }
+            if(retained_inode(key,n,value,m)) {
                 const struct hg_snapshot_record *r=find_record(v,key,n);
                 if(!r || r->length!=m || memcmp(r->value,value,m)){rc=-EUCLEAN;break;}
             }

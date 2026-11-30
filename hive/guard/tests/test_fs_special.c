@@ -123,7 +123,7 @@ int main(int argc,char **argv)
     assert(!hg_snapshot_validate_store(73));
     uint8_t group[32]={0},*checkpoint=NULL;size_t checkpoint_size;struct hg_snapshot_view view;
     assert(!hg_snapshot_export(73,group,(struct hg_meta_position){1,index_},&checkpoint,&checkpoint_size));
-    assert(checkpoint[5]==6 && !hg_snapshot_decode(checkpoint,checkpoint_size,73,group,&view));hg_snapshot_view_close(&view);
+    assert(checkpoint[5]==7 && !hg_snapshot_decode(checkpoint,checkpoint_size,73,group,&view));hg_snapshot_view_close(&view);
     checkpoint[5]=4;unsigned digest_size;assert(EVP_Digest(checkpoint,checkpoint_size-32,checkpoint+checkpoint_size-32,&digest_size,EVP_sha256(),NULL) && digest_size==32);
     assert(hg_snapshot_decode(checkpoint,checkpoint_size,73,group,&view)==-EPROTONOSUPPORT);free(checkpoint);
     hg_kv_shutdown();assert(!hg_kv_open_existing(argv[1]) && !hg_meta_store_open() && !hg_snapshot_validate_store(73));

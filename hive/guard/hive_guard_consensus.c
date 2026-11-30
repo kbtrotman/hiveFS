@@ -231,7 +231,8 @@ static int load(struct raft_io *io, raft_term *term, raft_id *vote,
  * in flight. Never let authoritative RocksDB state outrun the durable local
  * Raft prefix. Delay the advertised commit hint to the backend-confirmed prefix;
  * the next real leader heartbeat delivers the remaining committed position.
- * Terms, votes, entries and acknowledgments are unmodified. No index is invented,
+ * Terms, votes and entries are unmodified. Successful acknowledgments are only
+ * deferred as below, never fabricated. No index is invented,
  * and only libraft decides commitment. The FSM keeps its independent guard. */
 static void receive(struct raft_io *io,struct raft_message *message)
 {
@@ -242,6 +243,17 @@ static void receive(struct raft_io *io,struct raft_message *message)
         c.raft.snapshot.installing || c.raft.legacy.snapshot_install)) {
         raft_configuration_close(&message->install_snapshot.conf);
         raft_free(message->install_snapshot.data.base);return;
+    }
+    /* A real majority can acknowledge a leader entry before its own disk
+     * completion arrives. Defer only same-term successful result hints beyond
+     * the local durable prefix; native heartbeats retry. Never suppress newer
+     * terms/rejections, fabricate acknowledgments or relax the FSM guard. The
+     * public result message contains only scalars, so owns no entry buffers. */
+    if(message->type==RAFT_APPEND_ENTRIES_RESULT && raft_state(&c.raft)==RAFT_LEADER &&
+       message->append_entries_result.term==c.raft.current_term &&
+       !message->append_entries_result.rejected &&
+       message->append_entries_result.last_log_index>c.raft.last_stored) {
+        event("durable_ack_deferred",message->append_entries_result.last_log_index);return;
     }
     if(message->type==RAFT_APPEND_ENTRIES &&
        message->append_entries.leader_commit>c.raft.last_stored)

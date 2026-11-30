@@ -1,5 +1,12 @@
 # Atomic metadata persistence — Stage 0, Commit 3
 
+S1-7A current lifecycle/removal/replacement contract is in
+[FILESYSTEM_LIFECYCLE.md](FILESYSTEM_LIFECYCLE.md): active HGFR v1 bytes are preserved,
+retained INODE values use explicit v2, peers HGRP v10 and exported checkpoints HGRS v7.
+Private unlink/rmdir and explicit replacement retain objects forever; no resurrection,
+reclamation or production activation. Historical stage/version descriptions below
+remain their original context.
+
 The transaction engine uses the **existing RocksDB handle** opened by
 `hg_kv_init()`. It introduces no second database, filesystem identity format,
 consensus algorithm, SQL store, RPC or inode allocator. There is one engine per

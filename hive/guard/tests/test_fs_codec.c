@@ -127,7 +127,7 @@ static void errors(void)
         memcpy(a,k,kn);a[5]=2;assert(decode_checked(a,kn,v,vn)==-EPROTONOSUPPORT);
         memcpy(a,k,kn);a[6]=200;assert(decode_checked(a,kn,v,vn)==-EOPNOTSUPP);
         for(size_t i=0;i<5;++i){memcpy(a,k,kn);a[i]^=0x20;failure(a,kn,v,vn);}
-        memcpy(b,v,vn);b[5]=2;assert(decode_checked(k,kn,b,vn)==-EPROTONOSUPPORT);
+        memcpy(b,v,vn);b[5]=3;assert(decode_checked(k,kn,b,vn)==-EPROTONOSUPPORT);
         memcpy(b,v,vn);b[6]=200;assert(decode_checked(k,kn,b,vn)==-EOPNOTSUPP);
         memcpy(b,v,vn);b[6]=v[6]==HG_FS_VOLUME?HG_FS_ANCHOR:HG_FS_VOLUME;failure(k,kn,b,vn);
         for(size_t i=7;i<12;++i){memcpy(b,v,vn);b[i]=1;failure(k,kn,b,vn);}

@@ -24,7 +24,7 @@ static void record(struct output *o,const struct hg_fs_record *r)
     if(r->kind==HG_FS_VOLUME){append(o,"\"volume\":{\"volume_id\":%"PRIu64",\"generation\":%"PRIu64",\"root\":",r->u.volume.volume_id,r->u.volume.generation);oid(o,r->u.volume.root);append(o,"}");}
     else if(r->kind==HG_FS_ANCHOR){append(o,"\"anchor\":{\"cluster_id\":%"PRIu64",\"generation\":%"PRIu64",\"root\":",r->u.anchor.cluster_id,r->u.anchor.generation);oid(o,r->u.anchor.root);append(o,"}");}
     else if(r->kind==HG_FS_INODE) {
-        const struct hg_fs_inode *i=&r->u.inode;append(o,"\"inode\":{\"oid\":");oid(o,i->oid);
+        const struct hg_fs_inode *i=&r->u.inode;append(o,"\"lifecycle\":\"%s\",",i->lifecycle==HG_FS_ACTIVE?"active":"retained-unlinked");append(o,"\"inode\":{\"oid\":");oid(o,i->oid);
         append(o,",\"type\":%u,\"content\":%u,\"mode\":%u,\"uid\":%u,\"gid\":%u,\"generation\":%"PRIu64",\"size\":%"PRIu64
             ",\"ordinary_links\":%"PRIu64",\"subdirectories\":%"PRIu64",\"parent\":",i->type,i->content,i->mode,i->uid,i->gid,i->generation,i->size,i->ordinary_links,i->subdirectories);
         if(i->has_parent)oid(o,i->parent);else append(o,"null");

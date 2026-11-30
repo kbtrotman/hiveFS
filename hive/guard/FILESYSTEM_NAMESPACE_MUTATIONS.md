@@ -1,5 +1,12 @@
 # Ordinary hard links and non-overwriting rename (S1-6A)
 
+S1-7A current lifecycle/removal/replacement contract is in
+[FILESYSTEM_LIFECYCLE.md](FILESYSTEM_LIFECYCLE.md): active HGFR v1 bytes are preserved,
+retained INODE values use explicit v2, peers HGRP v10 and exported checkpoints HGRS v7.
+Private unlink/rmdir and explicit replacement retain objects forever; no resurrection,
+reclamation or production activation. Historical stage/version descriptions below
+remain their original context.
+
 Private fs_link/fs_rename use the existing uid-owned mode-0600 Unix socket, only in
 development/cluster-test, real libraft and the existing atomic RocksDB engine. No
 external principal authorization, general path resolver or production activation.

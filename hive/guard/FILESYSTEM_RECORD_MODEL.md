@@ -1,5 +1,12 @@
 # S1-1: conceptual authoritative record model
 
+S1-7A current lifecycle/removal/replacement contract is in
+[FILESYSTEM_LIFECYCLE.md](FILESYSTEM_LIFECYCLE.md): active HGFR v1 bytes are preserved,
+retained INODE values use explicit v2, peers HGRP v10 and exported checkpoints HGRS v7.
+Private unlink/rmdir and explicit replacement retain objects forever; no resurrection,
+reclamation or production activation. Historical stage/version descriptions below
+remain their original context.
+
 **Conceptual relationships with approved S1-2A amendments; dispositions D01–D16 are in
 [S1_1_REVIEW.md](S1_1_REVIEW.md).** Implemented codec discriminators are documented separately; this wider model assigns
 no future junction/version/manifest formats. Names below are logical

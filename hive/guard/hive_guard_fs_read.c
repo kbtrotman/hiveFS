@@ -99,6 +99,7 @@ static int anchor(rocksdb_t *db,rocksdb_readoptions_t *ro,uint64_t cluster,struc
 static int page(rocksdb_t *db,rocksdb_readoptions_t *ro,const struct hg_fs_read_request *q,struct hg_fs_read_result *out)
 {
     struct hg_fs_record parent;int rc=inode(db,ro,q->oid,&parent);if(rc)return rc;
+    if(parent.u.inode.lifecycle!=HG_FS_ACTIVE)return -ESTALE;
     if(parent.u.inode.type!=HG_FS_DIRECTORY)return -ENOTDIR;
     out->generation=parent.u.inode.generation;
     uint8_t prefix[HG_FS_PARENT_PREFIX],key[HG_FS_MAX_KEY];size_t prefix_length,key_length;
@@ -151,12 +152,13 @@ int hg_fs_read_execute(const struct hg_fs_read_request *q,struct hg_fs_read_resu
         struct hg_fs_key k={.kind=HG_FS_VOLUME,.u.volume_id=q->volume_id};rc=record(db,ro,&k,&result.record);
         if(!rc){struct hg_fs_record root;rc=inode(db,ro,result.record.u.volume.root,&root);
             if(rc==-ENOENT)rc=-EUCLEAN;
-            if(!rc && root.u.inode.type!=HG_FS_DIRECTORY)rc=-EUCLEAN;}
+            if(!rc && (root.u.inode.type!=HG_FS_DIRECTORY || root.u.inode.lifecycle!=HG_FS_ACTIVE))rc=-EUCLEAN;}
         break;
     }
     case HG_FS_READ_ANCHOR:rc=anchor(db,ro,q->cluster_id,&result.record);break;
     case HG_FS_READ_CHILD: {
         struct hg_fs_record parent;rc=inode(db,ro,q->oid,&parent);if(rc)break;
+        if(parent.u.inode.lifecycle!=HG_FS_ACTIVE){rc=-ESTALE;break;}
         if(parent.u.inode.type!=HG_FS_DIRECTORY){rc=-ENOTDIR;break;}
         struct hg_fs_key k={.kind=HG_FS_DENTRY,.u.dentry={q->oid,q->name}};struct hg_fs_record entry;
         rc=record(db,ro,&k,&entry);if(rc)break;
@@ -164,6 +166,7 @@ int hg_fs_read_execute(const struct hg_fs_read_request *q,struct hg_fs_read_resu
         if(entry.u.entry.child.origin_volume_id!=q->oid.origin_volume_id || entry.u.entry.child.inode_id==HG_FS_ROOT_INODE){rc=-EUCLEAN;break;}
         rc=inode(db,ro,entry.u.entry.child,&result.record);if(rc==-ENOENT)rc=-EUCLEAN;
         if(!rc && entry.u.entry.child_type!=result.record.u.inode.type)rc=-EUCLEAN;
+        if(!rc && result.record.u.inode.lifecycle!=HG_FS_ACTIVE)rc=-EUCLEAN;
         if(!rc && result.record.u.inode.type==HG_FS_DIRECTORY && !hg_fs_oid_equal(result.record.u.inode.parent,q->oid))rc=-EUCLEAN;
         break;
     }

@@ -377,3 +377,20 @@ replay/compaction/voter+learner recovery, physical/counter isolation and actual 
 S1-4B old-binary/peer refusal. HG_S14B_BINARY can supply that exact accepted executable.
 Progress-abort/40000-depth/corruption/max-count fixtures are isolated native unit tests,
 not backend fixture writers or simulated consensus in the normal guard.
+
+## S1-7A retained lifecycle
+
+`make -C hive/guard test-fs-lifecycle` (from repository root) and
+`SANITIZE=1 bash hive/guard/tests/run_fs_lifecycle_tests.sh` exercise independent command
+and lifecycle/result goldens, native/packed builds, real RocksDB rollback/graph/install
+fixtures and actual unlink/rmdir/replacement through independent real Raft processes.
+`HG_S16A_BINARY` may point to an exact accepted fc47dd5c executable; otherwise the runner
+archives/builds that accepted source privately. No fixture writer is linked into a guard.
+The existing stopped-store namespace observer is shared. Reports distinguish fixture
+boundary/corruption cases from actual authoritative operation coverage. Full existing
+Stage1 and normal/strict-sanitizer Stage0 regressions remain required.
+
+The lifecycle suite also delays real libuv worker completion while peers acknowledge
+replication, proving leader-local confirmed-prefix ordering. The installed backend executes
+real I/O; no consensus responses or stored log bytes are mocked. Higher-term/rejected results
+are not deferred. Comparison/failure evidence is retained with S1-7A verification.

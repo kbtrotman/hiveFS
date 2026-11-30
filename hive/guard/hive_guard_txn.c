@@ -542,7 +542,7 @@ int hg_meta_txn_fs_create_child(struct hg_meta_txn *tx,const struct hg_fs_inode 
     const struct hg_fs_inode *child,const struct hg_fs_name *name,struct hg_fs_time created)
 {
     int rc=ready(tx);if(rc)return rc;
-    if(!parent || !child || !name || parent->type!=HG_FS_DIRECTORY ||
+    if(!parent || !child || !name || parent->type!=HG_FS_DIRECTORY || parent->lifecycle!=HG_FS_ACTIVE || child->lifecycle!=HG_FS_ACTIVE ||
        child->oid.origin_volume_id!=parent->oid.origin_volume_id || child->oid.inode_id<=HG_FS_ROOT_INODE ||
        child->generation!=1 || child->ordinary_links!=1 || child->subdirectories ||
        !fs_time_equal(child->atime,created) || !fs_time_equal(child->mtime,created) || !fs_time_equal(child->ctime,created) ||
@@ -797,6 +797,7 @@ int hg_meta_txn_fs_setattr(struct hg_meta_txn *tx,const struct hg_fs_inode *befo
 {
     int rc=ready(tx);if(rc)return rc;
     if(!before || !t || !changed || !generation || !hg_fs_attr_command_valid(t,t->cluster_id) || !hg_fs_oid_equal(before->oid,t->oid))return failure(tx,-EINVAL);
+    if(before->lifecycle!=HG_FS_ACTIVE){rc=hg_meta_txn_set_result(tx,HG_FS_NS_RETAINED,NULL,0);return rc?rc:1;}
     struct hg_fs_record expected={.kind=HG_FS_INODE,.u.inode=*before},after=expected;
     uint8_t k[HG_FS_MAX_KEY],v[HG_FS_MAX_VALUE],*actual=NULL;size_t kn,vn,n;
     rc=hg_fs_record_encode(&expected,k,sizeof(k),&kn,v,sizeof(v),&vn);if(rc)return failure(tx,rc);
@@ -850,4 +851,22 @@ int hg_meta_txn_fs_namespace(struct hg_meta_txn *tx,const struct RaftCmd *cmd,st
     }
     if(!rc)*result=plan->result;
     free(plan);return rc<0?failure(tx,rc):rc;
+}
+
+int hg_meta_txn_fs_first_child(struct hg_meta_txn *tx,struct hg_fs_oid parent,struct hg_fs_record *out)
+{
+    int rc=ready(tx);if(rc)return rc;
+    if(!out || tx->count)return failure(tx,-EINVAL);
+    uint8_t prefix[HG_FS_PARENT_PREFIX];size_t pn;
+    rc=hg_fs_prefix_encode(HG_FS_DENTRY,parent,prefix,sizeof(prefix),&pn);if(rc)return failure(tx,rc);
+    rocksdb_readoptions_t *ro=rocksdb_readoptions_create();if(!ro)return failure(tx,-ENOMEM);
+    rocksdb_iterator_t *it=rocksdb_create_iterator(tx->db,ro);
+    if(!it){rocksdb_readoptions_destroy(ro);return failure(tx,-ENOMEM);}
+    rocksdb_iter_seek(it,(const char *)prefix,pn);rc=-ENOENT;
+    if(rocksdb_iter_valid(it)) {
+        size_t kn,vn;const char *k=rocksdb_iter_key(it,&kn),*v=rocksdb_iter_value(it,&vn);
+        if(kn>=pn && !memcmp(k,prefix,pn))rc=hg_fs_record_decode(k,kn,v,vn,out);
+    }
+    char *error=NULL;rocksdb_iter_get_error(it,&error);if(error){rocksdb_free(error);rc=-EIO;}
+    rocksdb_iter_destroy(it);rocksdb_readoptions_destroy(ro);return rc && rc!=-ENOENT?failure(tx,rc):rc;
 }

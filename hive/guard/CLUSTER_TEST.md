@@ -1,5 +1,12 @@
 # Multi-node cluster-test mode (Stage 0 Commits 5–8)
 
+S1-7A current lifecycle/removal/replacement contract is in
+[FILESYSTEM_LIFECYCLE.md](FILESYSTEM_LIFECYCLE.md): active HGFR v1 bytes are preserved,
+retained INODE values use explicit v2, peers HGRP v10 and exported checkpoints HGRS v7.
+Private unlink/rmdir and explicit replacement retain objects forever; no resurrection,
+reclamation or production activation. Historical stage/version descriptions below
+remain their original context.
+
 Current S1-6A private link/non-overwriting rename is documented in
 [FILESYSTEM_NAMESPACE_MUTATIONS.md](FILESYSTEM_NAMESPACE_MUTATIONS.md). HGRP v9/HGRS v6
 are current; prior version/scope descriptions below refer to their original stage.
@@ -273,3 +280,21 @@ membership is not introduced here.
 Raft metadata checkpoint/install/compaction is enabled by Commit 7. Keep all metadata
 receipts; let libraft manage its recoverable artifacts. Production, filesystem snapshots,
 dynamic reconfiguration, full legacy write routing and existing-store migration remain disabled.
+
+## S1-7A local-log completion ordering
+
+Full sanitizer acceptance exposed a leader with committed401/stored400 before its local
+append callback. The FSM correctly fail-stopped without applying/acknowledging401. The
+shared 0.22.1 receive guard now discards only successful current-term AppendEntriesResult
+hints beyond the leader's backend-confirmed last_stored. Actual native heartbeats retry;
+no message queue, fabricated acknowledgment, quorum, term, vote or applied index is added.
+Higher-term results and rejections always reach libraft. Existing follower commit-hint and
+snapshot-overlap guards plus the independent FSM position check remain unchanged. Deferral
+can delay results under slow local I/O; unknown outcomes and fail-stop rules remain.
+
+The separately linked test wrapper delays only the completion of actual libuv worker I/O,
+leaving work/data/requests and network/event-loop processing intact. An isolated comparison
+binary with only this receive guard removed reproduces the original fail-stop; the normal
+guard succeeds and records actual deferral. This qualifies the installed backend, not an
+untested native-AIO implementation or arbitrary hardware durability. No production fault
+switch or alternate consensus is added.

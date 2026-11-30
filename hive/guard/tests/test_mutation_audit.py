@@ -60,3 +60,8 @@ for opcode in ('FS_LINK','FS_RENAME'):
     assert f'HG_MUTATION({opcode}, FILESYSTEM_NAMESPACE, 1)' in policy and opcode in inventory
 assert 'hg_fs_namespace_prepare(tx,cmd,plan)' in (root/'guard/hive_guard_txn.c').read_text()
 print('PASS complete link/rename classification and engine-owned plan; no standalone deletion or new raw write owner')
+
+for opcode in ('FS_UNLINK','FS_RMDIR','FS_RENAME_REPLACE'):
+    assert f'HG_MUTATION({opcode}, FILESYSTEM_NAMESPACE, 1)' in policy and opcode in inventory
+assert 'hg_fs_namespace_prepare(tx,cmd,plan)' in (root/'guard/hive_guard_txn.c').read_text()
+print('PASS retained removal/replacement complete-command classification and unchanged raw write fences')

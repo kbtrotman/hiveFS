@@ -88,7 +88,7 @@ class SingleNamespace(single.RealRaft):
         for fields in (dict(replace=True),dict(exchange=True),dict(expected_child_inode_id=f[1]),dict(expected_source_parent_generation=0),dict(path='/f')):
             self.assertNotEqual(self.rename('bad',root,b'f',a,b'x',**fields)['status'],0)
         self.assertEqual(frame(self.sock,**link_request('large',f,a,b'x'))['status'],-95)
-        for op in ('unlink','rmdir','fs_unlink','fs_delete_edge','raw_put','exchange','whiteout'):self.assertEqual(self.rpc(op)['status'],-95)
+        for op in ('unlink','rmdir','fs_delete_edge','raw_put','exchange','whiteout'):self.assertEqual(self.rpc(op)['status'],-95)
         self.assertEqual(self.rpc('metadata_digest'),before_digest);self.stop()
     def test_cursors_noops_failures_retries_and_unrelated_directory(self):
         self.start(initialize=True);root=self.boot();a=self.create('a',root,b'a','directory');b=self.create('b',root,b'b','directory');c=self.create('c',root,b'c','directory');f=self.create('f',root,b'f')

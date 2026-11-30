@@ -121,3 +121,15 @@ no synthetic success/partial transactions are permitted. S1-4B decoded inode 424
 command 6080 and new fixed plan 59704 bytes are future client-cache/concurrency budget
 concerns; this assignment does not optimize them. Replacement/unlink require S1-7A
 retained lifetime contracts. See [FILESYSTEM_NAMESPACE_MUTATIONS.md](FILESYSTEM_NAMESPACE_MUTATIONS.md).
+
+## S1-7A retained-object capacity and lifetime blockers
+
+[FILESYSTEM_LIFECYCLE.md](FILESYSTEM_LIFECYCLE.md) retains every final-unlinked object
+indefinitely. Zero ordinary aliases do not prove safety to reclaim. Retained records
+consume unchanged 32MiB/131072-record checkpoint limits alongside indefinite receipts.
+No expiry, inode deletion/reuse, resurrection or physical reclamation exists. Durable
+open-handle/pin/fencing, snapshot/version/CAS reachability and approved GC proofs remain
+required before any final deletion. External authentication, content publication and
+client integration are separate blockers; these private administrative operations do
+not qualify production. Existing deep-ancestry/barrier/paging/export/transfer/large decoded
+structure memory limitations remain. No production activation is authorized.

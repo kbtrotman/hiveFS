@@ -1,5 +1,12 @@
 # S1-1: proposed namespace and ownership contracts
 
+S1-7A current lifecycle/removal/replacement contract is in
+[FILESYSTEM_LIFECYCLE.md](FILESYSTEM_LIFECYCLE.md): active HGFR v1 bytes are preserved,
+retained INODE values use explicit v2, peers HGRP v10 and exported checkpoints HGRS v7.
+Private unlink/rmdir and explicit replacement retain objects forever; no resurrection,
+reclamation or production activation. Historical stage/version descriptions below
+remain their original context.
+
 **S1-1 proposals, amended by the approved S1-2A requirements below.**
 Established requirements are marked E; recommendations R require approval under the
 D-numbers in [S1_1_REVIEW.md](S1_1_REVIEW.md). Source facts are F01–F14 in

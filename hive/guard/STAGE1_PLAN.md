@@ -1,9 +1,9 @@
 # Stage 1 roadmap after S1-1 architectural review
 
-S1-1 through S1-4B 90b266bb are accepted. **S1-6A only is authorized:** private
-ordinary hard links and non-overwriting rename/move. Replacement, unlink/rmdir and
-retained lifecycle require separate S1-7A approval. Production remains disabled under
-[PRODUCTION_READINESS.md](PRODUCTION_READINESS.md).
+S1-6A `fc47dd5c` is accepted. **S1-7A only is authorized**: explicit retained lifecycle,
+ordinary unlink/empty rmdir and opt-in atomic rename replacement. Production remains
+disabled. Review [S1_7A_RESULTS.md](S1_7A_RESULTS.md) and
+[FILESYSTEM_LIFECYCLE.md](FILESYSTEM_LIFECYCLE.md); stop before S1-8A or later work.
 
 Review entry point: [S1_1_REVIEW.md](S1_1_REVIEW.md), with consolidated D01–D16
 approval decisions. Findings, proposals and unknown dataset facts are separated in
@@ -165,3 +165,12 @@ rename/move are implemented under [FILESYSTEM_NAMESPACE_MUTATIONS.md](FILESYSTEM
 Review [S1_6A_RESULTS.md](S1_6A_RESULTS.md). Stop before S1-7A. Retained-unlink/open/version/
 snapshot lifetime must be resolved before destination replacement, unlink/rmdir or final
 reclamation. Cross-volume/views/security/content/client integration remain separate.
+
+## S1-7A stop boundary
+
+Retained removal and explicit replacement are implemented only for the reviewed private
+administrative boundary. Retained objects are never reclaimed or resurrected. Earlier
+stop statements above document predecessor gates. Open handles/pins/fencing, snapshot/
+version reachability, content publication, external service security and client/legacy
+transition/completion scope require separate review. S1-8A and all subsequent work are
+not authorized. No source-only downgrade after new commands or HGRS v7.

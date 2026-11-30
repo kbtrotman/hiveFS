@@ -36,7 +36,7 @@ bool hg_mutation_enabled(uint16_t opcode)
 bool hg_mutation_valid(const struct RaftCmd *cmd,uint64_t cluster)
 {
     if(!cmd || !hg_mutation_enabled(cmd->op_type))return false;
-    if(cmd->op_type==HG_OP_FS_LINK || cmd->op_type==HG_OP_FS_RENAME)return hg_fs_namespace_valid(cmd,cluster);
+    if(hg_fs_namespace_operation(cmd->op_type))return hg_fs_namespace_valid(cmd,cluster);
     if(cmd->op_type==HG_OP_FS_CREATE_SPECIAL)return hg_fs_special_command_valid(&cmd->u.fs_special,cluster);
     if(cmd->op_type==HG_OP_FS_SETATTR)return hg_fs_attr_command_valid(&cmd->u.fs_attr,cluster);
     if(cmd->op_type==HG_OP_FS_CREATE_OBJECT)return hg_fs_create_command_valid(&cmd->u.fs_create,cluster);
@@ -80,12 +80,11 @@ static size_t setting_value(const char *s,uint8_t value[264])
 int hg_mutation_begin(const struct RaftCmd *cmd,struct hg_meta_position position,
                      const void *canonical,size_t length,struct hg_meta_txn **tx)
 {
-    if(cmd->op_type==HG_OP_FS_LINK || cmd->op_type==HG_OP_FS_RENAME) {
-        bool rename=cmd->op_type==HG_OP_FS_RENAME;
-        uint64_t cluster=rename?cmd->u.fs_rename.cluster_id:cmd->u.fs_link.cluster_id;if(!hg_fs_namespace_valid(cmd,cluster))return -EOPNOTSUPP;
+    if(hg_fs_namespace_operation(cmd->op_type)) {
+        uint64_t cluster;const uint8_t *request;size_t n;
+        hg_fs_namespace_identity(cmd,&cluster,&request,&n);if(!hg_fs_namespace_valid(cmd,cluster))return -EOPNOTSUPP;
         uint8_t scope[10]={'f','n'};for(unsigned i=0;i<8;++i)scope[2+i]=cluster>>(56-8*i);
-        struct hg_meta_identity id={scope,sizeof(scope),rename?cmd->u.fs_rename.request:cmd->u.fs_link.request,
-            rename?cmd->u.fs_rename.request_length:cmd->u.fs_link.request_length};return hg_meta_txn_begin(position,&id,canonical,length,tx);
+        struct hg_meta_identity id={scope,sizeof(scope),request,n};return hg_meta_txn_begin(position,&id,canonical,length,tx);
     }
     if(cmd->op_type==HG_OP_FS_SETATTR) {
         const struct RaftFsAttrTxn *t=&cmd->u.fs_attr;if(!hg_fs_attr_command_valid(t,t->cluster_id))return -EOPNOTSUPP;
@@ -125,7 +124,7 @@ int hg_mutation_begin(const struct RaftCmd *cmd,struct hg_meta_position position
 }
 int hg_mutation_stage(const struct RaftCmd *cmd,struct hg_meta_txn *tx)
 {
-    if(cmd->op_type==HG_OP_FS_LINK || cmd->op_type==HG_OP_FS_RENAME)return hg_fs_namespace_stage(cmd,tx);
+    if(hg_fs_namespace_operation(cmd->op_type))return hg_fs_namespace_stage(cmd,tx);
     if(cmd->op_type==HG_OP_FS_SETATTR)return hg_fs_attr_stage(&cmd->u.fs_attr,tx);
     if(cmd->op_type==HG_OP_FS_CREATE_OBJECT || cmd->op_type==HG_OP_FS_CREATE_SPECIAL)return hg_fs_create_stage(cmd,tx);
     if(cmd->op_type==HG_OP_FS_BOOTSTRAP || cmd->op_type==HG_OP_FS_CREATE_VOLUME)return hg_fs_volume_stage(cmd,tx);

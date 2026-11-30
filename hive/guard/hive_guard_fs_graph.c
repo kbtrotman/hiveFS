@@ -69,7 +69,7 @@ int hg_fs_graph_validate(const struct hg_snapshot_record *rows,size_t n,uint64_t
             ++info.volumes;
             rc=authority(rows,n,cluster,HG_ALLOC_VOLUME,0,r.u.volume.volume_id);
             if(!rc)rc=inode(rows,n,r.u.volume.root,&found,NULL);
-            if(!rc && found.u.inode.type!=HG_FS_DIRECTORY)rc=-EUCLEAN;
+            if(!rc && (found.u.inode.type!=HG_FS_DIRECTORY || found.u.inode.lifecycle!=HG_FS_ACTIVE))rc=-EUCLEAN;
             break;
         }
         case HG_FS_INODE: {
@@ -79,12 +79,13 @@ int hg_fs_graph_validate(const struct hg_snapshot_record *rows,size_t n,uint64_t
             if(!rc && in->oid.inode_id!=HG_FS_ROOT_INODE)
                 rc=authority(rows,n,cluster,HG_ALLOC_INODE,in->oid.origin_volume_id,in->oid.inode_id);
             if(rc)break;
+            if(in->lifecycle==HG_FS_RETAINED)break;
             if(in->type==HG_FS_DIRECTORY) {
                 if(in->parent.origin_volume_id!=in->oid.origin_volume_id){rc=-EOPNOTSUPP;break;}
                 size_t p;rc=inode(rows,n,in->parent,&found,&p);
-                if(!rc && found.u.inode.type!=HG_FS_DIRECTORY)rc=-EUCLEAN;
+                if(!rc && (found.u.inode.type!=HG_FS_DIRECTORY || found.u.inode.lifecycle!=HG_FS_ACTIVE))rc=-EUCLEAN;
                 if(!rc)nodes[i].parent=p;
-            } else if(!in->ordinary_links)rc=-EOPNOTSUPP; /* no retained lifecycle contract yet */
+            } else if(!in->ordinary_links)rc=-EUCLEAN; /* An active orphan is corruption, not retained. */
             break;
         }
         case HG_FS_DENTRY: case HG_FS_ALIAS: {
@@ -93,9 +94,9 @@ int hg_fs_graph_validate(const struct hg_snapshot_record *rows,size_t n,uint64_t
             if(e->child.inode_id==HG_FS_ROOT_INODE){rc=-EOPNOTSUPP;break;}
             rc=counterpart(rows,n,&r);if(rc)break;
             size_t p,ch;rc=inode(rows,n,e->parent,&found,&p);
-            if(!rc && found.u.inode.type!=HG_FS_DIRECTORY)rc=-EUCLEAN;
+            if(!rc && (found.u.inode.type!=HG_FS_DIRECTORY || found.u.inode.lifecycle!=HG_FS_ACTIVE))rc=-EUCLEAN;
             if(!rc)rc=inode(rows,n,e->child,&found,&ch);
-            if(!rc && found.u.inode.type!=e->child_type)rc=-EUCLEAN;
+            if(!rc && (found.u.inode.type!=e->child_type || found.u.inode.lifecycle!=HG_FS_ACTIVE))rc=-EUCLEAN;
             if(!rc && found.u.inode.type==HG_FS_DIRECTORY && !hg_fs_oid_equal(found.u.inode.parent,e->parent))rc=-EUCLEAN;
             if(rc)break;
             if(r.kind==HG_FS_DENTRY){++info.dentries;++nodes[ch].links;if(e->child_type==HG_FS_DIRECTORY)++nodes[p].subdirs;}
@@ -113,14 +114,14 @@ int hg_fs_graph_validate(const struct hg_snapshot_record *rows,size_t n,uint64_t
         }
     }
     if(!rc && info.initialized && (anchors!=1 || !info.volumes || !info.inodes))rc=-EUCLEAN;
-    /* Every directory has at most one ordinary parent, and all chains end at
+    /* Every active directory has at most one ordinary parent, and all chains end at
      * their self-parent volume root. Iterative tri-color traversal visits each
      * directory once; no depth cap, recursion or repeated ancestor walks. */
     for(size_t i=0;i<n && !rc;++i) {
         if(rows[i].key_length<7 || memcmp(rows[i].key,"\0HGFS\1\2",7))continue;
         struct hg_fs_record r;rc=hg_fs_record_decode(rows[i].key,rows[i].key_length,rows[i].value,rows[i].length,&r);if(rc)break;
         if(nodes[i].links!=r.u.inode.ordinary_links || nodes[i].subdirs!=r.u.inode.subdirectories){rc=-EUCLEAN;break;}
-        if(r.u.inode.type!=HG_FS_DIRECTORY || nodes[i].color==2)continue;
+        if(r.u.inode.lifecycle==HG_FS_RETAINED || r.u.inode.type!=HG_FS_DIRECTORY || nodes[i].color==2)continue;
         size_t cur=i;
         while(nodes[cur].color==0) {
             nodes[cur].color=1;

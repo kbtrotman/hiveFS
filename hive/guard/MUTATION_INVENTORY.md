@@ -218,3 +218,5 @@ obtains the complete bounded plan, verifies every exact before/absence and stage
 all relationships/inodes/parents together. No caller-supplied plan, generic typed
 overwrite/delete or independent unlink operation exists. No new raw SQL/KV owner,
 allocation, content, physical routing or later mutation endpoint is enabled.
+
+S1-7A adds FS_UNLINK (63), FS_RMDIR (64) and FS_RENAME_REPLACE (65), classified as complete typed namespace transactions. They retain final-unlinked inodes, never reclaim records or physical data. Existing raw sinks and generic NUL-key fences are unchanged.

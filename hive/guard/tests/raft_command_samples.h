@@ -58,6 +58,14 @@ static void sample_command(struct RaftCmd *cmd, uint8_t opcode)
     cmd->op_type = opcode;
     uint64_t seed = UINT64_C(0x0102030405060708);
     switch (opcode) {
+    case HG_OP_FS_UNLINK:case HG_OP_FS_RMDIR:
+        cmd->u.fs_remove=(struct RaftFsRemoveTxn){.request_length=1,.request="x",.cluster_id=1,.parent={1,11},.name={.length=1,.bytes="n"},
+            .conditions=7,.expected_parent=1,.expected_child={1,12},.expected_child_generation=UINT64_MAX,.changed={INT64_MIN,999999999}};break;
+    case HG_OP_FS_RENAME_REPLACE:
+        cmd->u.fs_replace.common=(struct RaftFsRenameTxn){.request_length=1,.request="x",.cluster_id=1,.source_parent={1,11},.destination_parent={1,13},
+            .source_name={.length=1,.bytes="a"},.destination_name={.length=1,.bytes="b"},.changed={INT64_MAX,0}};
+        cmd->u.fs_replace.destination_presence=2;cmd->u.fs_replace.destination_conditions=3;
+        cmd->u.fs_replace.expected_destination=(struct hg_fs_oid){1,14};cmd->u.fs_replace.expected_destination_generation=UINT64_MAX;break;
     case HG_OP_FS_LINK:
         cmd->u.fs_link=(struct RaftFsLinkTxn){.request_length=1,.request="x",.cluster_id=1,.target={1,12},.parent={1,11},.name={.length=1,.bytes="l"},
             .conditions=3,.expected_target=UINT64_MAX,.expected_parent=1,.changed={INT64_MIN,999999999}};break;

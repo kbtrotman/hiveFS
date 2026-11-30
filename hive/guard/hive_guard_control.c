@@ -206,7 +206,7 @@ static int readlink_control(const struct hg_runtime_config *cfg,const struct hiv
     if(number(root,"origin_volume_id",UINT64_MAX,0,&q.oid.origin_volume_id) || number(root,"inode_id",UINT64_MAX,0,&q.oid.inode_id))return -EINVAL;
     struct hg_fs_read_result result;int rc=hg_consensus_read_fs(&q,&result);if(rc)return rc;
     const struct hg_fs_inode *i=&result.record.u.inode;
-    int n=snprintf(response,capacity,"{\"status\":0,\"read_version\":1,\"consistency\":\"linearizable\",\"oid\":{\"origin_volume_id\":%"PRIu64",\"inode_id\":%"PRIu64"},\"target_length\":%u,\"target_hex\":\"",q.oid.origin_volume_id,q.oid.inode_id,i->target_length);
+    int n=snprintf(response,capacity,"{\"status\":0,\"read_version\":1,\"consistency\":\"linearizable\",\"oid\":{\"origin_volume_id\":%"PRIu64",\"inode_id\":%"PRIu64"},\"lifecycle\":\"%s\",\"target_length\":%u,\"target_hex\":\"",q.oid.origin_volume_id,q.oid.inode_id,i->lifecycle==HG_FS_ACTIVE?"active":"retained-unlinked",i->target_length);
     if(n<0 || (size_t)n>=capacity || 2u*i->target_length+3u>capacity-(size_t)n)return -E2BIG;
     static const char digits[]="0123456789abcdef";size_t used=n;
     for(unsigned j=0;j<i->target_length;++j){response[used++]=digits[i->target[j]>>4];response[used++]=digits[i->target[j]&15];}

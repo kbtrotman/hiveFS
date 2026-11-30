@@ -359,8 +359,9 @@ static int payload(struct cursor *c, struct RaftCmd *cmd)
         return t->cluster_id && ns_oid(t->target) && ns_oid(t->parent) && ns_name(&t->name) && !(t->conditions & ~3u) &&
             ns_expect(t->conditions,1,t->expected_target) && ns_expect(t->conditions,2,t->expected_parent) && t->changed.nanoseconds<1000000000u?0:-EINVAL;
     }
+    case HG_OP_FS_RENAME_REPLACE:
     case HG_OP_FS_RENAME: {
-        struct RaftFsRenameTxn *t=&cmd->u.fs_rename;uint64_t schema=c->encode?1:0,reserved=0;
+        struct RaftFsRenameTxn *t=cmd->op_type==HG_OP_FS_RENAME?&cmd->u.fs_rename:&cmd->u.fs_replace.common;uint64_t schema=c->encode?1:0,reserved=0;
         TRY(integer(c,&schema,2));TRY(integer(c,&reserved,2));if(schema!=1)return -EPROTONOSUPPORT;if(reserved)return -EBADMSG;
         U16(t->request_length);if(!t->request_length || t->request_length>128)return -EINVAL;TRY(blob(c,t->request,t->request_length));U64(t->cluster_id);
         U64(t->source_parent.origin_volume_id);U64(t->source_parent.inode_id);U16(t->source_name.length);
@@ -373,10 +374,31 @@ static int payload(struct cursor *c, struct RaftCmd *cmd)
         uint64_t seconds=c->encode?(uint64_t)t->changed.seconds:0;TRY(integer(c,&seconds,8));
         if(!c->encode)t->changed.seconds=seconds<=INT64_MAX?(int64_t)seconds:-1-(int64_t)(UINT64_MAX-seconds);
         U32(t->changed.nanoseconds);
+        if(cmd->op_type==HG_OP_FS_RENAME_REPLACE) {
+            struct RaftFsReplaceTxn *z=&cmd->u.fs_replace;
+            U8(z->destination_presence);U8(z->destination_conditions);U64(z->expected_destination.origin_volume_id);U64(z->expected_destination.inode_id);U64(z->expected_destination_generation);
+            if(z->destination_presence>2 || (z->destination_conditions & ~3u) || (z->destination_conditions && z->destination_presence!=2) ||
+               ((z->destination_conditions & 1)?!ns_oid(z->expected_destination):(z->expected_destination.origin_volume_id || z->expected_destination.inode_id)) ||
+               !ns_expect(z->destination_conditions,2,z->expected_destination_generation))return -EINVAL;
+        }
         return t->cluster_id && ns_oid(t->source_parent) && ns_oid(t->destination_parent) && ns_name(&t->source_name) && ns_name(&t->destination_name) &&
             !(t->conditions & ~15u) && ns_expect(t->conditions,1,t->expected_source_parent) && ns_expect(t->conditions,2,t->expected_destination_parent) &&
             ((t->conditions & 4)?ns_oid(t->expected_child):!t->expected_child.origin_volume_id && !t->expected_child.inode_id) &&
             ns_expect(t->conditions,8,t->expected_child_generation) && t->changed.nanoseconds<1000000000u?0:-EINVAL;
+    }
+    case HG_OP_FS_UNLINK:case HG_OP_FS_RMDIR: {
+        struct RaftFsRemoveTxn *t=&cmd->u.fs_remove;uint64_t schema=c->encode?1:0,reserved=0;
+        TRY(integer(c,&schema,2));TRY(integer(c,&reserved,2));if(schema!=1)return -EPROTONOSUPPORT;if(reserved)return -EBADMSG;
+        U16(t->request_length);if(!t->request_length || t->request_length>128)return -EINVAL;TRY(blob(c,t->request,t->request_length));U64(t->cluster_id);
+        U64(t->parent.origin_volume_id);U64(t->parent.inode_id);U16(t->name.length);
+        if(!t->name.length || t->name.length>HG_FS_NAME_MAX)return -EINVAL;
+        TRY(blob(c,t->name.bytes,t->name.length));U8(t->conditions);U64(t->expected_parent);U64(t->expected_child.origin_volume_id);U64(t->expected_child.inode_id);U64(t->expected_child_generation);
+        uint64_t seconds=c->encode?(uint64_t)t->changed.seconds:0;TRY(integer(c,&seconds,8));
+        if(!c->encode)t->changed.seconds=seconds<=INT64_MAX?(int64_t)seconds:-1-(int64_t)(UINT64_MAX-seconds);
+        U32(t->changed.nanoseconds);
+        return t->cluster_id && ns_oid(t->parent) && ns_name(&t->name) && !(t->conditions & ~7u) && ns_expect(t->conditions,1,t->expected_parent) &&
+            ((t->conditions & 2)?ns_oid(t->expected_child):!t->expected_child.origin_volume_id && !t->expected_child.inode_id) &&
+            ns_expect(t->conditions,4,t->expected_child_generation) && t->changed.nanoseconds<1000000000u?0:-EINVAL;
     }
     case HG_OP_FS_SETATTR: {
         struct RaftFsAttrTxn *t=&cmd->u.fs_attr;uint64_t schema=c->encode?1:0,reserved=0;

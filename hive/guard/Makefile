@@ -171,3 +171,7 @@ test-fs-special: $(MAIN)
 .PHONY: test-fs-namespace
 test-fs-namespace: $(MAIN)
 	bash tests/run_fs_namespace_tests.sh
+
+.PHONY: test-fs-lifecycle
+test-fs-lifecycle:
+	bash tests/run_fs_lifecycle_tests.sh

@@ -2,6 +2,7 @@
 #include "hive_guard_fs_volume.h"
 #include "hive_guard_fs_txn_internal.h"
 #include "hive_guard_allocation.h"
+#include "hive_guard_fs_namespace.h"
 #include <errno.h>
 bool hg_fs_create_command_valid(const struct RaftFsCreateTxn *t,uint64_t cluster)
 {
@@ -19,6 +20,7 @@ static int create_stage(const struct RaftFsCreateTxn *t,const struct RaftFsSpeci
     rc=hg_meta_txn_fs_get(tx,&key,&volume);if(rc)return rc==-ENOENT?business(tx,HG_FS_ORIGIN_MISSING):rc;
     key=(struct hg_fs_key){.kind=HG_FS_INODE,.u.inode=t->parent};rc=hg_meta_txn_fs_get(tx,&key,&parent);
     if(rc)return rc==-ENOENT?business(tx,HG_FS_PARENT_MISSING):rc;
+    if(parent.u.inode.lifecycle!=HG_FS_ACTIVE)return business(tx,HG_FS_NS_RETAINED);
     if(parent.u.inode.type!=HG_FS_DIRECTORY)return business(tx,HG_FS_PARENT_NOT_DIRECTORY);
     if(t->has_expected_generation && t->expected_generation!=parent.u.inode.generation)return business(tx,HG_FS_PARENT_STALE);
     if(parent.u.inode.generation==UINT64_MAX)return business(tx,HG_FS_GENERATION_EXHAUSTED);
@@ -90,6 +92,7 @@ int hg_fs_attr_stage(const struct RaftFsAttrTxn *t,struct hg_meta_txn *tx)
     rc=hg_meta_txn_fs_get(tx,&key,&r);if(rc)return rc==-ENOENT?business(tx,HG_FS_ORIGIN_MISSING):rc;
     key=(struct hg_fs_key){.kind=HG_FS_INODE,.u.inode=t->oid};rc=hg_meta_txn_fs_get(tx,&key,&r);
     if(rc)return rc==-ENOENT?business(tx,HG_FS_TARGET_MISSING):rc;
+    if(r.u.inode.lifecycle!=HG_FS_ACTIVE)return business(tx,HG_FS_NS_RETAINED);
     if(t->has_expected_generation && t->expected_generation!=r.u.inode.generation)return business(tx,HG_FS_TARGET_STALE);
     bool changed=false;uint64_t generation=0;rc=hg_meta_txn_fs_setattr(tx,&r.u.inode,t,&changed,&generation);if(rc)return rc<0?rc:0;
     uint8_t bytes[40]={0};memcpy(bytes,"HGAT\0\1\0\0",8);rc=hg_fs_oid_encode(t->oid,bytes+8,16);if(rc)return rc;

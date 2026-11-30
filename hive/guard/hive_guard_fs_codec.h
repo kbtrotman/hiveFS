@@ -13,7 +13,9 @@
 #define HG_FS_VALUE_HEADER 16u
 #define HG_FS_MAX_KEY 295u
 #define HG_FS_TARGET_MAX 4095u
-#define HG_FS_MAX_VALUE (118u + HG_FS_TARGET_MAX)
+#define HG_FS_MAX_VALUE (119u + HG_FS_TARGET_MAX)
+/* Active is the unchanged HGFR v1 representation; retained uses HGFR v2. */
+enum hg_fs_lifecycle { HG_FS_ACTIVE=0, HG_FS_RETAINED=1 };
 #define HG_FS_PARENT_PREFIX (HG_FS_KEY_HEADER + HG_FS_OID_BYTES)
 
 enum hg_fs_kind {
@@ -34,7 +36,7 @@ struct hg_fs_volume {
 };
 struct hg_fs_inode {
     struct hg_fs_oid oid;
-    uint8_t type, content;
+    uint8_t type, content, lifecycle;
     bool has_parent;
     struct hg_fs_oid parent;
     uint32_t mode, uid, gid; /* mode contains permission/special bits only (07777) */

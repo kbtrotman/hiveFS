@@ -16,6 +16,8 @@ struct RaftFsAttrTxn;
 /* Attribute-only replacement, preserving all immutable/type payload fields. */
 int hg_meta_txn_fs_setattr(struct hg_meta_txn *,const struct hg_fs_inode *,const struct RaftFsAttrTxn *,bool *,uint64_t *);
 
+/* One-prefix existence probe, before any namespace staging. No general iterator. */
+int hg_meta_txn_fs_first_child(struct hg_meta_txn *,struct hg_fs_oid,struct hg_fs_record *);
 struct RaftCmd;struct hg_fs_namespace_result;
 /* Full command only; no independent typed relationship erase/overwrite API. */
 int hg_meta_txn_fs_namespace(struct hg_meta_txn *,const struct RaftCmd *,struct hg_fs_namespace_result *);

@@ -171,6 +171,8 @@ int hg_fs_record_validate(const struct hg_fs_record *r)
     case HG_FS_INODE: {
         const struct hg_fs_inode *i = &r->u.inode;
         if (!hg_fs_type_valid(i->type)) return -EOPNOTSUPP;
+        if(i->lifecycle>HG_FS_RETAINED || (i->lifecycle==HG_FS_RETAINED &&
+           (i->ordinary_links || i->oid.inode_id==HG_FS_ROOT_INODE)))return -EINVAL;
         if (!hg_fs_oid_valid(i->oid) || !i->generation || (i->mode & ~07777u) ||
             !time_valid(i->atime) || !time_valid(i->mtime) || !time_valid(i->ctime)) return -EINVAL;
         if(i->type!=HG_FS_SYMLINK && i->target_length)return -EINVAL;
@@ -185,6 +187,8 @@ int hg_fs_record_validate(const struct hg_fs_record *r)
         if (i->type == HG_FS_REGULAR)
             return i->oid.inode_id != HG_FS_ROOT_INODE && i->content == HG_FS_CONTENT_EMPTY &&
                    !i->has_parent && zero_oid(i->parent) && !i->subdirectories ? 0 : -EINVAL;
+        if(i->type==HG_FS_DIRECTORY && i->lifecycle==HG_FS_RETAINED)
+            return i->content==HG_FS_CONTENT_NONE && !i->has_parent && zero_oid(i->parent) && !i->subdirectories?0:-EINVAL;
         if (i->content != HG_FS_CONTENT_NONE || !i->has_parent || !hg_fs_oid_valid(i->parent)) return -EINVAL;
         bool root = i->oid.inode_id == HG_FS_ROOT_INODE;
         return root ? (hg_fs_oid_equal(i->oid, i->parent) && !i->ordinary_links ? 0 : -EINVAL) :
@@ -218,7 +222,7 @@ static size_t payload_size(const struct hg_fs_record *r)
 {
     switch (r->kind) {
     case HG_FS_VOLUME: case HG_FS_ANCHOR: return 32;
-    case HG_FS_INODE: return 100 + (r->u.inode.has_parent ? HG_FS_OID_BYTES : 0) +
+    case HG_FS_INODE: return 100 + (r->u.inode.lifecycle==HG_FS_RETAINED?1:0) + (r->u.inode.has_parent ? HG_FS_OID_BYTES : 0) +
         (r->u.inode.type==HG_FS_SYMLINK?2+r->u.inode.target_length:
          (r->u.inode.type==HG_FS_CHARACTER || r->u.inode.type==HG_FS_BLOCK)?8:0);
     case HG_FS_DENTRY: case HG_FS_ALIAS: return 46 + r->u.entry.name.length;
@@ -243,7 +247,7 @@ int hg_fs_record_encode(const struct hg_fs_record *r, void *key, size_t key_capa
     if (value_capacity < HG_FS_VALUE_HEADER + n || key_capacity < key_size(&k)) return -ENOSPC;
     uint8_t kb[HG_FS_MAX_KEY], vb[HG_FS_MAX_VALUE], *p = vb;
     TRY(hg_fs_key_encode(&k, kb, sizeof(kb), &kn));
-    memcpy(p, "HGFR", 4); p += 4; put(&p, HG_FS_SCHEMA, 2); put(&p, r->kind, 1);
+    memcpy(p, "HGFR", 4); p += 4; put(&p, r->kind==HG_FS_INODE && r->u.inode.lifecycle==HG_FS_RETAINED?2:HG_FS_SCHEMA, 2); put(&p, r->kind, 1);
     put(&p, 0, 1); put(&p, 0, 4); put(&p, n, 4);
     switch (r->kind) {
     case HG_FS_VOLUME:
@@ -260,6 +264,7 @@ int hg_fs_record_encode(const struct hg_fs_record *r, void *key, size_t key_capa
         if (i->has_parent) put_oid(&p, i->parent);
         if(i->type==HG_FS_SYMLINK){put(&p,i->target_length,2);memcpy(p,i->target,i->target_length);p+=i->target_length;}
         if(i->type==HG_FS_CHARACTER || i->type==HG_FS_BLOCK){put(&p,i->device_major,4);put(&p,i->device_minor,4);}
+        if(i->lifecycle==HG_FS_RETAINED)put(&p,i->lifecycle,1);
         break;
     }
     case HG_FS_DENTRY: case HG_FS_ALIAS: {
@@ -330,7 +335,7 @@ int hg_fs_record_decode(const void *key, size_t key_length, const void *value,
     struct reader h = {v + 4, 12}; uint64_t version, kind, reserved, flags, n;
     TRY(get(&h, 2, &version)); TRY(get(&h, 1, &kind)); TRY(get(&h, 1, &reserved));
     TRY(get(&h, 4, &flags)); TRY(get(&h, 4, &n));
-    if (version != HG_FS_SCHEMA) return -EPROTONOSUPPORT;
+    if (version != HG_FS_SCHEMA && !(version==2 && kind==HG_FS_INODE)) return -EPROTONOSUPPORT;
     if (!kind_valid((enum hg_fs_kind)kind)) return -EOPNOTSUPP;
     if (reserved || flags || kind != (uint64_t)k.kind) return -EBADMSG;
     if (n > HG_FS_MAX_VALUE - HG_FS_VALUE_HEADER) return -E2BIG;
@@ -338,6 +343,7 @@ int hg_fs_record_decode(const void *key, size_t key_length, const void *value,
     if (n != value_length - HG_FS_VALUE_HEADER) return -EBADMSG;
     struct hg_fs_record record = {0}; record.kind = (enum hg_fs_kind)kind;
     struct reader r = {v + HG_FS_VALUE_HEADER, (size_t)n}; TRY(get_payload(&r, &record));
+    if(version==2){uint64_t state;TRY(get(&r,1,&state));if(state!=HG_FS_RETAINED)return -EBADMSG;record.u.inode.lifecycle=state;}
     if (r.left) return -EBADMSG;
     int rc = hg_fs_record_validate(&record);
     if (rc) return rc == -EINVAL ? -EBADMSG : rc;

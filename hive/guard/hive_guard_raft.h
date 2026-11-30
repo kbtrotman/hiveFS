@@ -395,6 +395,18 @@ struct RaftFsRenameTxn {
     uint8_t conditions;uint64_t expected_source_parent,expected_destination_parent;
     struct hg_fs_oid expected_child;uint64_t expected_child_generation;struct hg_fs_time changed;
 };
+/* Retained removal and explicit replacement are new commands; 61/62 are frozen. */
+struct RaftFsRemoveTxn {
+    uint16_t request_length;uint8_t request[128];uint64_t cluster_id;
+    struct hg_fs_oid parent;struct hg_fs_name name;uint8_t conditions;
+    uint64_t expected_parent;struct hg_fs_oid expected_child;uint64_t expected_child_generation;
+    struct hg_fs_time changed;
+};
+struct RaftFsReplaceTxn {
+    struct RaftFsRenameTxn common;
+    uint8_t destination_presence,destination_conditions; /* 0 any, 1 absent, 2 present; flags identity/gen */
+    struct hg_fs_oid expected_destination;uint64_t expected_destination_generation;
+};
 struct RaftCmd {
     uint8_t op_type;
     uint8_t reserved[3];
@@ -418,6 +430,8 @@ struct RaftCmd {
         struct RaftFsAttrTxn fs_attr;
         struct RaftFsLinkTxn fs_link;
         struct RaftFsRenameTxn fs_rename;
+        struct RaftFsRemoveTxn fs_remove;
+        struct RaftFsReplaceTxn fs_replace;
         struct RaftClusterCert  cluster_cert;
         struct RaftClusterAudit cluster_audit;
         struct RaftJoinSec join_sec;
